@@ -68,6 +68,7 @@ class IngestRecord:
     raw_tokens: int = 0
     card_tokens: int = 0
     error: str | None = None
+    redactions: int = 0
 
 
 @dataclass
@@ -91,6 +92,14 @@ class IngestReport:
     @property
     def card_tokens(self) -> int:
         return sum(r.card_tokens for r in self.records)
+
+    @property
+    def redactions(self) -> int:
+        return sum(r.redactions for r in self.records)
+
+    @property
+    def redacted_files(self) -> list[str]:
+        return sorted({r.rel_path for r in self.records if r.redactions})
 
 
 def project_key(project: str) -> str:
@@ -436,7 +445,15 @@ def ingest_path(
             header = f"=== FILE: {rel} ===" if n == 1 else f"=== FILE: {rel} (part {i}/{n}) ==="
             canonical_text = f"{header}\n{body}"
             raw_tok = estimate_bpe_tokens(canonical_text).tokens
-            rec = IngestRecord(source_id=source_id, rel_path=rel, part=i, parts=n, action="planned", raw_tokens=raw_tok)
+            rec = IngestRecord(
+                source_id=source_id,
+                rel_path=rel,
+                part=i,
+                parts=n,
+                action="planned",
+                raw_tokens=raw_tok,
+                redactions=scrub_pii(canonical_text.strip())[1],
+            )
             report.records.append(rec)
 
             existing = engine.expand(source_id)
@@ -516,6 +533,8 @@ def format_report(report: IngestReport, max_skips: int = 12) -> str:
             f"  tokens: ~{report.raw_tokens:,} raw text vs ~{report.card_tokens:,} in cards "
             "(cards are what rsym_context returns; rsym_expand returns one raw record)"
         )
+    if report.redactions:
+        lines.append(f"  redacted (secrets, emails, phones): {report.redactions} in files: {', '.join(report.redacted_files)}")
     for r in report.records:
         if r.action == "failed":
             lines.append(f"  FAILED {r.source_id}: {r.error}")
