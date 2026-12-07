@@ -79,6 +79,14 @@ class _Base:
         self.assertEqual(file_freshness(self.engine)[("CORPUS", "a.md")], "fresh")
         self.assertEqual(self.cards()["corpus:a.md"], "fresh")
 
+    def test_file_changed_between_read_and_fingerprint_is_stale(self) -> None:
+        from rsym_mcp.ingest import file_fingerprint
+
+        read_text = self.a.read_text(encoding="utf-8")
+        self.assertEqual(file_fingerprint(self.a, read_text)[2] != "", True)
+        _write(self.corpus, "a.md", read_text + "Edited after the read.\n")
+        self.assertEqual(file_fingerprint(self.a, read_text), (-1, -1, ""))
+
     def test_changed_content_is_stale_everywhere(self) -> None:
         self.ingest()
         self.a.write_text("# Alpha\nThe alpha service MUST retry five times now, changed.\n", encoding="utf-8")

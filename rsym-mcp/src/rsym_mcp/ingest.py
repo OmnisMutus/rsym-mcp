@@ -389,10 +389,18 @@ def _canonical_digest(canonical_text: str) -> str:
     return sha256_hex(cleaned)
 
 
-def file_fingerprint(path: Path) -> tuple[int, int, str]:
-    """Return (size, st_mtime_ns, sha256 of the raw bytes) for a file on disk."""
+def file_fingerprint(path: Path, ingested_text: str | None = None) -> tuple[int, int, str]:
+    """Return (size, st_mtime_ns, sha256 of the raw bytes) for a file on disk.
+
+    With `ingested_text`, the bytes must still decode to that text (the way collect_files
+    decodes them). If the file changed after it was read, return a fingerprint that can never
+    match, so its cards show as stale instead of fresh with old text.
+    """
     st = path.stat()
-    return st.st_size, st.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()
+    raw = path.read_bytes()
+    if ingested_text is not None and raw.decode("utf-8", errors="replace").replace("\r\n", "\n") != ingested_text:
+        return -1, -1, ""
+    return st.st_size, st.st_mtime_ns, hashlib.sha256(raw).hexdigest()
 
 
 def ingest_path(
@@ -498,10 +506,10 @@ def ingest_path(
     if not dry_run:
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         tracked: list[SourceFile] = []
-        for rel, _text in files:
+        for rel, text in files:
             abs_path = root if root.is_file() else root / rel
             try:
-                size, mtime_ns, digest = file_fingerprint(abs_path)
+                size, mtime_ns, digest = file_fingerprint(abs_path, text)
             except OSError:
                 continue  # vanished since it was read; leave it untracked
             tracked.append(SourceFile(key, rel, str(abs_path), size, mtime_ns, digest, now_iso))
