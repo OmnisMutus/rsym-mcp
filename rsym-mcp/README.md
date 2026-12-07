@@ -99,6 +99,32 @@ rsym-pack ./my-repo --max-clusters 8 --out HANDOFF_PACK.md
 
 Skips `.git`, `node_modules`, `.venv`, `__pycache__`, lockfiles, and binary files; splits headingless monoliths cleanly on the initial pass; scrubs PII; preserves constraints verbatim; and stamps each cluster with its SHA-256 prefix.
 
+### Session reminder (`rsym-reminder`)
+
+Agents should check RSYM memory before reading large files, but they forget. `rsym-reminder` prints a short
+(under ~250 tokens) reminder of what memory holds: the rule, the projects by record count, files that changed
+since ingest, and the last 7 days of savings (when the usage log has rows). It is read-only, never creates a
+database, and always exits 0, so it cannot break session start. Use `--format text` for other agents,
+`--no-freshness` to skip the stale-file check.
+
+You add this to Claude Code yourself; nothing in this package edits your settings. In `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "rsym-reminder --db C:/Users/you/.rsym/memory.db" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+If the console script is not on PATH, use `python -m rsym_mcp.reminder_cli --db <path>` as the command instead.
+
 ---
 
 ## The 5 MCP Tools
