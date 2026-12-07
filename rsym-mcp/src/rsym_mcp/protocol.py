@@ -255,7 +255,7 @@ def _log_usage(engine: RsymEngine, tool_name: str, result: dict[str, Any], usage
         engine.append_usage(
             UsageRow(
                 ts_iso=_utc_now_iso(),
-                tool=tool_name,
+                tool=str(usage.get("label") or tool_name),
                 project="_".join(str(usage.get("project") or "").strip().upper().split()),  # same form the engine stores
                 client=os.environ.get("RSYM_CLIENT", "").strip() or "unknown",
                 served_tokens=estimate_bpe_tokens(text).tokens,
@@ -374,7 +374,14 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
                 for r in res.symbol_refs
             ],
         }
-        usage.update(raw=res.canonical_tokens.tokens, records=res.matched_count)
+        # Raw-equivalent = source text of the records this answer returned. Not
+        # res.canonical_tokens: that covers every record in memory, not the matches.
+        raw = 0
+        for r in res.symbol_refs:
+            exp = engine.expand(r.symbol_id)
+            if exp.ok and exp.canonical is not None:
+                raw += estimate_bpe_tokens(exp.canonical.canonical_text).tokens
+        usage.update(raw=raw, records=res.matched_count)
         return {
             "content": [{"type": "text", "text": f"{res.context_payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]
         }
@@ -391,6 +398,7 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
             cards = _index_cards(engine, project, source_prefix)
             scoped = engine.index(project=project, source_prefix=source_prefix)
             usage.update(
+                label="rsym_index:json",  # UI data (Workbench tab), kept apart from agent reads
                 project=project,
                 raw=sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in scoped),
                 records=len(scoped),

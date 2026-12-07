@@ -86,7 +86,7 @@ class _Base:
         self.assertEqual(self.rows(), [])  # ingest itself logs nothing
         self.read_all()
         rows = self.rows()
-        self.assertEqual([r.tool for r in rows], ["rsym_context", "rsym_index", "rsym_index", "rsym_expand", "rsym_projects"])
+        self.assertEqual([r.tool for r in rows], ["rsym_context", "rsym_index", "rsym_index:json", "rsym_expand", "rsym_projects"])
         for r in rows:
             self.assertGreater(r.served_tokens, 0)
             self.assertTrue(r.ts_iso.endswith("Z"))
@@ -107,6 +107,19 @@ class _Base:
         self.assertEqual(exp.raw_equivalent_tokens, estimate_bpe_tokens(can.canonical_text).tokens)
         self.assertEqual(proj.raw_equivalent_tokens, 0)
         self.assertEqual(proj.project, "")
+
+    def test_context_raw_counts_only_returned_records(self) -> None:
+        # Unrelated records must not inflate the raw-equivalent count of a search.
+        for i in range(5):
+            self.call("rsym_store", {"title": f"U{i}", "project": "other", "source_id": f"other:u{i}",
+                                     "canonical_text": f"Unrelated gardening note {i}. " * 40})
+        res = self.call("rsym_context", {"query": QUERY})
+        refs = json.loads(_text(res).split("# RSYM_META\n", 1)[1])["symbolRefs"]
+        expected = 0
+        for ref in refs:
+            sym = self.storage.find_symbolic_by_ref(ref["symbolId"])
+            expected += estimate_bpe_tokens(self.storage.get_canonical_by_id(sym.canonical_id).canonical_text).tokens
+        self.assertEqual(self.rows()[-1].raw_equivalent_tokens, expected)
 
     def test_served_tokens_match_result_text(self) -> None:
         res = self.call("rsym_index", {"project": "corpus"})
@@ -144,8 +157,9 @@ class _Base:
         self.assertEqual(t["savedTokens"], raw - served)
         self.assertEqual(t["ratio"], round(raw / served, 1))
         groups = {g["group"]: g for g in by_tool["groups"]}
-        self.assertEqual(set(groups), {"rsym_context", "rsym_index", "rsym_expand", "rsym_projects"})
-        self.assertEqual(groups["rsym_index"]["calls"], 2)
+        self.assertEqual(set(groups), {"rsym_context", "rsym_index", "rsym_index:json", "rsym_expand", "rsym_projects"})
+        self.assertEqual(groups["rsym_index"]["calls"], 1)
+        self.assertEqual(groups["rsym_index:json"]["calls"], 1)
         self.assertLess(groups["rsym_projects"]["savedTokens"], 0)
         for key in ("project", "client", "day"):
             g = self.usage(group_by=key)["groups"]
