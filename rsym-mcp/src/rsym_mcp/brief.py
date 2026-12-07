@@ -9,7 +9,37 @@ from __future__ import annotations
 
 from .dsl import estimate_bpe_tokens
 from .engine import RsymEngine
+from .freshness import MISSING, STALE, card_freshness, record_file_key, scoped_freshness
 from .prose import shorten
+
+_MAX_LISTED_FILES = 8
+
+
+def _names(files: list[str]) -> str:
+    shown = ", ".join(files[:_MAX_LISTED_FILES])
+    return shown + (f", +{len(files) - _MAX_LISTED_FILES} more" if len(files) > _MAX_LISTED_FILES else "")
+
+
+def _freshness_line(lookup: dict[tuple[str, str], str], rows: list) -> str:
+    stale: list[str] = []
+    missing: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for can, _s, _v in rows:
+        key = record_file_key(can)
+        if key in seen:
+            continue
+        seen.add(key)
+        status = lookup.get(key)
+        if status == STALE:
+            stale.append(key[1])
+        elif status == MISSING:
+            missing.append(key[1])
+    parts = []
+    if stale:
+        parts.append(f"STALE: {len(stale)} file(s) changed since ingest: {_names(stale)} (re-run rsym_ingest).")
+    if missing:
+        parts.append(f"MISSING: {len(missing)} file(s) gone since ingest: {_names(missing)}.")
+    return " ".join(parts)
 
 PROTOCOL_LINE = (
     "PROTOCOL: Reason from these cards; CONSTRAINT lines are verbatim from the source. "
@@ -31,6 +61,8 @@ def build_brief(
 
     raw_tokens = sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in rows)
     stale = sum(1 for _c, _s, v in rows if v.status != "VERIFIED")
+    lookup = scoped_freshness(engine, [c for c, _s, _v in rows])
+    fresh_line = _freshness_line(lookup, rows)
 
     def header(mode: str, body_tokens: int) -> str:
         lines = [
@@ -38,6 +70,8 @@ def build_brief(
             f"SCOPE: {scope} · {len(rows)} records · ~{body_tokens:,} tok here vs ~{raw_tokens:,} tok raw",
             PROTOCOL_LINE,
         ]
+        if fresh_line:
+            lines.append(fresh_line)
         if stale:
             lines.append(f"WARNING: {stale} record(s) not VERIFIED (source changed); rsym_expand them or re-ingest.")
         return "\n".join(lines) + "\n"
@@ -62,6 +96,9 @@ def build_brief(
             where += f" › {meta['SECTION']}"
         gist = sym.observations[0] if sym.observations else (sym.constraints[0] if sym.constraints else "")
         flag = "" if val.status == "VERIFIED" else f" [{val.status}]"
+        fresh = card_freshness(lookup, can)
+        if fresh in (STALE, MISSING):
+            flag += f" [{fresh.upper()}]"
         extra = f" · {len(sym.constraints)} constraint(s)" if sym.constraints else ""
         line = f"[{sym.symbol_id}] {shorten(where, 120)}{flag} — {shorten(gist, 110)}{extra}"
         cost = estimate_bpe_tokens(line).tokens

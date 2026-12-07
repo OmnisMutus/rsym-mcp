@@ -7,6 +7,7 @@ from typing import Any
 
 from .brief import build_brief
 from .engine import RsymEngine
+from .freshness import MISSING, STALE, UNTRACKED, card_freshness, file_freshness, record_file_key, record_freshness, scoped_freshness
 from .types import (
     EVIDENCE_CLASSES,
     RsymContextRequest,
@@ -36,7 +37,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "rsym_expand",
-        "description": "Recover full verbatim canonical evidence, provenance metadata, and live SHA-256 verification for a symbol_id, canonical_id, or source_id.",
+        "description": "Recover full verbatim canonical evidence, provenance metadata, and live SHA-256 verification for a symbol_id, canonical_id, or source_id. Warns first if the source file changed since ingest.",
         "inputSchema": {
             "type": "object",
             "properties": {"ref_id": {"type": "string", "minLength": 1}},
@@ -129,7 +130,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "rsym_index",
         "description": (
             "Return the brief for a project or file: every record's card (or one line per record if "
-            "that exceeds max_tokens). Read this instead of the raw document, then rsym_expand only what you need."
+            "that exceeds max_tokens). Read this instead of the raw document, then rsym_expand only what you need. "
+            "A STALE/MISSING line means source files changed or vanished since ingest; JSON cards carry a freshness field."
         ),
         "inputSchema": {
             "type": "object",
@@ -148,7 +150,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "rsym_projects",
-        "description": "List the projects in RSYM memory with record and file counts, so you know what has a brief.",
+        "description": "List the projects in RSYM memory with record and file counts (plus stale, missing and untracked file counts), so you know what has a brief.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -156,20 +158,39 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 def _project_summaries(engine: RsymEngine) -> list[dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
+    lookup = file_freshness(engine)
     for can, _sym, validation in engine.index():
         row = stats.setdefault(
             can.project,
-            {"project": can.project, "records": 0, "files": set(), "rawTokens": 0, "notVerified": 0, "updatedAt": ""},
+            {
+                "project": can.project, "records": 0, "files": set(), "rawTokens": 0, "notVerified": 0,
+                "updatedAt": "", "fileKeys": {},
+            },
         )
         row["records"] += 1
         row["files"].add(can.source_id.split("#", 1)[0])
+        row["fileKeys"][record_file_key(can)] = card_freshness(lookup, can)
         row["rawTokens"] += len(can.canonical_text) // 4
         row["notVerified"] += 0 if validation.status == "VERIFIED" else 1
         row["updatedAt"] = max(row["updatedAt"], can.updated_at_iso)
-    return [{**row, "files": len(row["files"])} for _, row in sorted(stats.items())]
+    out: list[dict[str, Any]] = []
+    for _, row in sorted(stats.items()):
+        statuses = list(row.pop("fileKeys").values())
+        out.append(
+            {
+                **row,
+                "files": len(row["files"]),
+                "staleFiles": statuses.count(STALE),
+                "missingFiles": statuses.count(MISSING),
+                "untrackedFiles": statuses.count(UNTRACKED),
+            }
+        )
+    return out
 
 
 def _index_cards(engine: RsymEngine, project: str | None, source_prefix: str | None) -> list[dict[str, Any]]:
+    rows = engine.index(project=project, source_prefix=source_prefix)
+    lookup = scoped_freshness(engine, [can for can, _s, _v in rows])
     return [
         {
             "symbolId": sym.symbol_id,
@@ -179,11 +200,12 @@ def _index_cards(engine: RsymEngine, project: str | None, source_prefix: str | N
             "section": can.metadata.get("SECTION", ""),
             "evidence": can.metadata.get("EVIDENCE"),
             "status": validation.status,
+            "freshness": card_freshness(lookup, can),
             "observations": list(sym.observations),
             "constraints": list(sym.constraints),
             "rawTokens": len(can.canonical_text) // 4,
         }
-        for can, sym, validation in engine.index(project=project, source_prefix=source_prefix)
+        for can, sym, validation in rows
     ]
 
 
@@ -274,8 +296,14 @@ def dispatch_tool_call(engine: RsymEngine, tool_name: str, args: dict[str, Any])
         res = engine.expand(str(args.get("ref_id", "")))
         if not res.ok or res.canonical is None or res.symbolic is None or res.validation is None or res.expanded_tokens is None:
             return {"isError": True, "content": [{"type": "text", "text": res.error or "Expand failed."}]}
+        warning = (
+            ["WARNING: source file changed since ingest; this text may be out of date. Re-run rsym_ingest."]
+            if record_freshness(engine, res.canonical) in (STALE, MISSING)
+            else []
+        )
         text = "\n".join(
-            [
+            warning
+            + [
                 f"CANONICAL_ID: {res.canonical.id}",
                 f"SYMBOL_ID: {res.symbolic.symbol_id}",
                 f"SOURCE: {res.canonical.source_id}",

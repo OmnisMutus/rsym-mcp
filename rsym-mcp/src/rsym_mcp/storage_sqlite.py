@@ -8,7 +8,7 @@ import threading
 from typing import Callable, Literal, TypeVar
 
 from .hashing import tokenize_index_terms
-from .types import CanonicalRecord, StorageIntegrityReport, SymbolicRecord
+from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord
 
 SQLITE_SCHEMA_VERSION = 2
 _T = TypeVar("_T")
@@ -133,6 +133,20 @@ class SqliteStorageAdapter:
                      index_terms
                    )"""
             )
+            # Added after v2 without a version bump: IF NOT EXISTS is a no-op on new DBs and gives
+            # older DBs the table on open. Freshness tracking lives here, not in record metadata.
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS source_files (
+                     project TEXT NOT NULL,
+                     rel_path TEXT NOT NULL,
+                     abs_path TEXT NOT NULL,
+                     size INTEGER NOT NULL,
+                     mtime_ns INTEGER NOT NULL,
+                     sha256 TEXT NOT NULL,
+                     ingested_at_iso TEXT NOT NULL,
+                     PRIMARY KEY (project, rel_path)
+                   )"""
+            )
             current_version = int(self._get_meta("schema_version") or "1")
             if current_version < 2:
                 self._conn.execute(
@@ -153,6 +167,57 @@ class SqliteStorageAdapter:
                 self._set_meta("next_seq", "0")
 
         self._run_in_tx(_tx)
+
+    def upsert_source_files(self, rows: list[SourceFile]) -> None:
+        if not rows:
+            return
+
+        def _tx() -> None:
+            self._conn.executemany(
+                """INSERT INTO source_files (project, rel_path, abs_path, size, mtime_ns, sha256, ingested_at_iso)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(project, rel_path) DO UPDATE SET
+                     abs_path = excluded.abs_path, size = excluded.size, mtime_ns = excluded.mtime_ns,
+                     sha256 = excluded.sha256, ingested_at_iso = excluded.ingested_at_iso""",
+                [(r.project, r.rel_path, r.abs_path, r.size, r.mtime_ns, r.sha256, r.ingested_at_iso) for r in rows],
+            )
+
+        self._run_in_tx(_tx)
+
+    def list_source_files(self, project: str | None = None) -> list[SourceFile]:
+        with self._lock:
+            if project is None:
+                cur = self._conn.execute("SELECT * FROM source_files ORDER BY project, rel_path")
+            else:
+                cur = self._conn.execute(
+                    "SELECT * FROM source_files WHERE project = ? ORDER BY rel_path", (project,)
+                )
+            return [
+                SourceFile(
+                    project=str(r["project"]),
+                    rel_path=str(r["rel_path"]),
+                    abs_path=str(r["abs_path"]),
+                    size=int(r["size"]),
+                    mtime_ns=int(r["mtime_ns"]),
+                    sha256=str(r["sha256"]),
+                    ingested_at_iso=str(r["ingested_at_iso"]),
+                )
+                for r in cur.fetchall()
+            ]
+
+    def delete_source_files(self, project: str, rel_paths: list[str]) -> int:
+        if not rel_paths:
+            return 0
+
+        def _tx() -> int:
+            n = 0
+            for rel in rel_paths:
+                n += self._conn.execute(
+                    "DELETE FROM source_files WHERE project = ? AND rel_path = ?", (project, rel)
+                ).rowcount
+            return n
+
+        return self._run_in_tx(_tx)
 
     def get_schema_version(self) -> int:
         with self._lock:
