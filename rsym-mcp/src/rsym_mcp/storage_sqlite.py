@@ -8,7 +8,7 @@ import threading
 from typing import Callable, Literal, TypeVar
 
 from .hashing import tokenize_index_terms
-from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord
+from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 SQLITE_SCHEMA_VERSION = 2
 _T = TypeVar("_T")
@@ -147,6 +147,20 @@ class SqliteStorageAdapter:
                      PRIMARY KEY (project, rel_path)
                    )"""
             )
+            # Per-call token log (no query text or content), same IF NOT EXISTS pattern.
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS usage_log (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     ts_iso TEXT NOT NULL,
+                     tool TEXT NOT NULL,
+                     project TEXT NOT NULL,
+                     client TEXT NOT NULL,
+                     served_tokens INTEGER NOT NULL,
+                     raw_equivalent_tokens INTEGER NOT NULL,
+                     records INTEGER NOT NULL
+                   )"""
+            )
+            self._conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_log_ts ON usage_log(ts_iso)")
             current_version = int(self._get_meta("schema_version") or "1")
             if current_version < 2:
                 self._conn.execute(
@@ -218,6 +232,35 @@ class SqliteStorageAdapter:
             return n
 
         return self._run_in_tx(_tx)
+
+    def append_usage(self, row: UsageRow) -> None:
+        def _tx() -> None:
+            self._conn.execute(
+                """INSERT INTO usage_log (ts_iso, tool, project, client, served_tokens, raw_equivalent_tokens, records)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (row.ts_iso, row.tool, row.project, row.client, row.served_tokens, row.raw_equivalent_tokens, row.records),
+            )
+
+        self._run_in_tx(_tx)
+
+    def list_usage(self, since_iso: str | None = None) -> list[UsageRow]:
+        with self._lock:
+            if since_iso is None:
+                cur = self._conn.execute("SELECT * FROM usage_log ORDER BY id")
+            else:
+                cur = self._conn.execute("SELECT * FROM usage_log WHERE ts_iso >= ? ORDER BY id", (since_iso,))
+            return [
+                UsageRow(
+                    ts_iso=str(r["ts_iso"]),
+                    tool=str(r["tool"]),
+                    project=str(r["project"]),
+                    client=str(r["client"]),
+                    served_tokens=int(r["served_tokens"]),
+                    raw_equivalent_tokens=int(r["raw_equivalent_tokens"]),
+                    records=int(r["records"]),
+                )
+                for r in cur.fetchall()
+            ]
 
     def get_schema_version(self) -> int:
         with self._lock:

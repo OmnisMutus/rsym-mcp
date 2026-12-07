@@ -34,6 +34,19 @@ class SourceFile:
     ingested_at_iso: str
 
 
+@dataclass(frozen=True)
+class UsageRow:
+    """One logged read-tool call: tokens served vs the raw source text it covered. No query text or content."""
+
+    ts_iso: str
+    tool: str
+    project: str
+    client: str
+    served_tokens: int
+    raw_equivalent_tokens: int
+    records: int
+
+
 @dataclass
 class CanonicalRecord:
     id: str
@@ -269,6 +282,10 @@ class StorageAdapter(Protocol):
     def list_source_files(self, project: str | None = None) -> list[SourceFile]: ...
 
     def delete_source_files(self, project: str, rel_paths: list[str]) -> int: ...
+
+    def append_usage(self, row: UsageRow) -> None: ...
+
+    def list_usage(self, since_iso: str | None = None) -> list[UsageRow]: ...
 
     def purge_volatile(self) -> None: ...
 

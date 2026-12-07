@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from .hashing import tokenize_index_terms
-from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord
+from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 
 class VolatileRamStorageAdapter:
@@ -16,6 +16,7 @@ class VolatileRamStorageAdapter:
         self._canonical: dict[str, CanonicalRecord] = {}
         self._symbolic: dict[str, SymbolicRecord] = {}
         self._source_files: dict[tuple[str, str], SourceFile] = {}
+        self._usage: list[UsageRow] = []
         self._seq = 0
 
     @property
@@ -151,6 +152,12 @@ class VolatileRamStorageAdapter:
 
     def delete_source_files(self, project: str, rel_paths: list[str]) -> int:
         return sum(1 for rel in rel_paths if self._source_files.pop((project, rel), None) is not None)
+
+    def append_usage(self, row: UsageRow) -> None:
+        self._usage.append(row)
+
+    def list_usage(self, since_iso: str | None = None) -> list[UsageRow]:
+        return [r for r in self._usage if since_iso is None or r.ts_iso >= since_iso]
 
     def purge_volatile(self) -> None:
         for cid in [k for k, v in self._canonical.items() if v.tier == "volatile"]:

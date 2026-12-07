@@ -54,10 +54,21 @@ def build_brief(
     source_prefix: str | None = None,
     max_tokens: int = 2000,
 ) -> str:
+    return render_brief(engine, project=project, source_prefix=source_prefix, max_tokens=max_tokens)[0]
+
+
+def render_brief(
+    engine: RsymEngine,
+    *,
+    project: str | None = None,
+    source_prefix: str | None = None,
+    max_tokens: int = 2000,
+) -> tuple[str, int, int]:
+    """Return (brief text, raw canonical tokens of the records in scope, record count)."""
     rows = engine.index(project=project, source_prefix=source_prefix)
     scope = " ".join(p for p in (f"project={project}" if project else "", f"source={source_prefix}" if source_prefix else "") if p) or "all records"
     if not rows:
-        return f"# RSYM_BRIEF\nSCOPE: {scope}\nNo records found. Ingest first with rsym_ingest <path>."
+        return f"# RSYM_BRIEF\nSCOPE: {scope}\nNo records found. Ingest first with rsym_ingest <path>.", 0, 0
 
     raw_tokens = sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in rows)
     stale = sum(1 for _c, _s, v in rows if v.status != "VERIFIED")
@@ -85,7 +96,7 @@ def build_brief(
     full = "\n\n".join(cards)
     full_tok = estimate_bpe_tokens(full).tokens
     if full_tok <= max_tokens:
-        return header("full cards", full_tok) + "\n" + full
+        return header("full cards", full_tok) + "\n" + full, raw_tokens, len(rows)
 
     lines: list[str] = []
     used = 0
@@ -109,4 +120,4 @@ def build_brief(
             break
         lines.append(line)
         used += cost
-    return header("one line per record", used) + "\n" + "\n".join(lines)
+    return header("one line per record", used) + "\n" + "\n".join(lines), raw_tokens, len(rows)
