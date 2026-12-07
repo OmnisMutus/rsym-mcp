@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RsymEngine } from '../src/core/engine.js';
+import { RsymEngine, validateSymbolicAgainstCanonical } from '../src/core/engine.js';
+import { estimateBpeTokens } from '../src/core/dsl.js';
 import { SqliteStorageAdapter } from '../src/storage/sqlite.js';
 import { VolatileRamStorageAdapter } from '../src/storage/volatileRam.js';
 import { WOLPERT_2025_BENCHMARK_DATASET } from '../benchmarks/datasets.js';
@@ -110,6 +111,67 @@ test('Two-hop mitigation: autoExpandIfUnderTokens returns canonical evidence in 
   assert.equal(oneHop.autoExpandedCount, 1);
   assert.equal(oneHop.symbolRefs[0].autoExpanded, true);
   assert.ok(oneHop.contextPayload.includes('AUTO_EXPANDED_CANONICAL'));
+});
+
+test('context() canonical baseline covers only the returned records, not the whole store', async () => {
+  const canonicalText =
+    'Zephyr quorum protocol notes: the zephyr quorum requires five replicas before commit and logs every election round for later audit.';
+  const engine = new RsymEngine({ storage: new VolatileRamStorageAdapter() });
+  const first = await engine.store({
+    title: 'Zephyr Quorum Record',
+    project: 'ARCH',
+    sourceId: 'zephyr_1',
+    observations: ['zephyr quorum needs five replicas'],
+    constraints: ['never commit with fewer than five replicas'],
+    canonicalText,
+  });
+  assert.ok(first.ok);
+  const request = { query: 'zephyr quorum', maxTokens: 400 };
+  const before = engine.context(request);
+  assert.equal(before.matchedCount, 1);
+  const expected = `=== CANONICAL ${first.canonical.id} (${first.canonical.sourceId}) ===\n${first.canonical.canonicalText}`;
+  assert.equal(before.canonicalTokens.tokens, estimateBpeTokens(expected).tokens);
+
+  for (let i = 0; i < 5; i += 1) {
+    await engine.store({
+      title: `Unrelated Record ${i}`,
+      project: 'OTHER',
+      sourceId: `unrelated_${i}`,
+      observations: [`unrelated gardening note number ${i}`],
+      canonicalText: `Unrelated gardening text ${i}: `.repeat(40),
+    });
+  }
+  const after = engine.context(request);
+  assert.equal(after.matchedCount, 1);
+  assert.equal(after.totalRecords, 6);
+  assert.equal(after.canonicalTokens.tokens, before.canonicalTokens.tokens);
+  assert.equal(after.reductionPct, before.reductionPct);
+});
+
+test('constraint matching is case-sensitive against the rendered block', async () => {
+  const engine = new RsymEngine({ storage: new VolatileRamStorageAdapter() });
+  const stored = await engine.store({
+    title: 'Case Record',
+    project: 'ARCH',
+    sourceId: 'case_1',
+    observations: ['case sensitivity check'],
+    constraints: ['never persist biometric timing streams to disk'],
+    canonicalText: 'Case sensitivity check record that forbids persisting biometric timing streams to disk.',
+  });
+  assert.ok(stored.ok);
+  assert.equal(validateSymbolicAgainstCanonical(stored.symbolic, stored.canonical).valid, true);
+
+  const altered = {
+    ...stored.symbolic,
+    renderedBlock: stored.symbolic.renderedBlock.replace(
+      'never persist biometric timing streams to disk',
+      'NEVER PERSIST BIOMETRIC TIMING STREAMS TO DISK'
+    ),
+  };
+  assert.notEqual(altered.renderedBlock, stored.symbolic.renderedBlock);
+  const report = validateSymbolicAgainstCanonical(altered, stored.canonical);
+  assert.equal(report.valid, false);
+  assert.equal(report.constraintsPreserved, false);
 });
 
 test('Wolpert (2025) 37-page paper benchmark achieves 5/5 top-1 hits, 100% constraints, and >99% full-PDF reduction', async () => {

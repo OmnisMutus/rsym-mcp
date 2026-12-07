@@ -2,6 +2,8 @@
 
 **A model-independent progressive-disclosure memory layer for MCP-compatible LLMs.**
 
+> **Status:** the Python package in [`rsym-mcp/`](./rsym-mcp/) is the reference implementation. The TypeScript server at the repo root is legacy and has a reduced scope: it lacks the broader secret-scrub patterns added in Python 0.3.0, source freshness tracking, the usage log and the reminder. Its constraint matching and context baseline follow the Python behaviour.
+
 `rsym-mcp` separates authoritative canonical records from compact symbolic context. It provides on-demand canonical recovery, SHA-256 drift detection, constraint-preserving retrieval, PII scrubbing, and durable or volatile-RAM storage.
 
 ## Capabilities

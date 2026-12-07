@@ -19,13 +19,13 @@
 
 ---
 
-## 2. SQLite Schema (`SQLITE_SCHEMA_VERSION = 2`)
+## 2. SQLite Schema (`SQLITE_SCHEMA_VERSION = 3`)
 
 Powered by Python 3.10+ stdlib `sqlite3` with FTS5 (`isolation_level=None`, explicit `BEGIN IMMEDIATE ... COMMIT / ROLLBACK` protected by `threading.RLock()`):
 
 - Pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000` (clamped `500..30000`).
 - Tables:
-  - `rsym_meta(key PRIMARY KEY, value)` — stores `schema_version` (`2`) and monotonic `next_seq`.
+  - `rsym_meta(key PRIMARY KEY, value)` — stores `schema_version` (`3`) and monotonic `next_seq`.
   - `canonical_records(id PRIMARY KEY, source_id UNIQUE, ..., tier CHECK (tier = 'durable'), sha256)`
   - `symbolic_records(symbol_id PRIMARY KEY, canonical_id REFERENCES canonical_records(id) ON DELETE CASCADE, ..., verified_canonical_sha256)`
   - `symbolic_fts USING fts5(symbol_id UNINDEXED, project, source_id, title, rendered_block, index_terms)`

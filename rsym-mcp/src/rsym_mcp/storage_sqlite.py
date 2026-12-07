@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -10,7 +11,7 @@ from typing import Callable, Literal, TypeVar
 from .hashing import tokenize_index_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
-SQLITE_SCHEMA_VERSION = 2
+SQLITE_SCHEMA_VERSION = 3
 _T = TypeVar("_T")
 
 
@@ -175,6 +176,10 @@ class SqliteStorageAdapter:
                 self._conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_symbolic_symbol_lower ON symbolic_records(lower(symbol_id))"
                 )
+                self._set_meta("schema_version", "2")
+            if current_version < 3:
+                # v3 marks DBs that carry source_files and usage_log (created above with IF NOT
+                # EXISTS). No data change; older servers only migrate when the version is < 2.
                 self._set_meta("schema_version", str(SQLITE_SCHEMA_VERSION))
 
             if self._get_meta("next_seq") is None:
@@ -520,6 +525,12 @@ class SqliteStorageAdapter:
                 issues.append(
                     f"FTS5 index desync: symbolic_fts has {fts_count} row(s), expected {symbolic_count}. Run recover_fts_index()."
                 )
+            fts_mismatches = self._count_fts_content_mismatches()
+            if fts_mismatches > 0:
+                issues.append(
+                    f"FTS5 content desync: {fts_mismatches} row(s) differ between symbolic_fts and "
+                    "symbolic_records (missing, extra or changed indexed text). Run recover_fts_index()."
+                )
 
             stale_count = int(
                 self._conn.execute(
@@ -541,6 +552,45 @@ class SqliteStorageAdapter:
                 stale_drift_count=stale_count,
                 issues=issues,
             )
+
+    def _count_fts_content_mismatches(self) -> int:
+        """Count symbols whose FTS row is missing or differs, plus FTS rows with no symbolic record.
+
+        symbolic_fts keys on an UNINDEXED symbol_id, so a SQL join would rescan it per row. Instead
+        stream each side once and compare per-row digests (memory: one short digest per symbol).
+        Caller holds self._lock.
+        """
+        fts: dict[str, bytes] = {}
+        for r in self._conn.execute(
+            "SELECT symbol_id, project, source_id, title, rendered_block, index_terms FROM symbolic_fts"
+        ):
+            fts[r[0]] = self._fts_row_digest(r[1], r[2], r[3], r[4], r[5])
+
+        mismatches = 0
+        for r in self._conn.execute(
+            """SELECT s.symbol_id, s.project, s.source_id, c.title, s.rendered_block, s.index_terms_json
+               FROM symbolic_records s
+               JOIN canonical_records c ON c.id = s.canonical_id"""
+        ):
+            expected = self._fts_row_digest(r[1], r[2], r[3], r[4], " ".join(json.loads(r[5])))
+            actual = fts.pop(r[0], None)
+            if actual != expected:
+                mismatches += 1
+        # Whatever is left has no matching symbolic record (orphans without a canonical are
+        # reported separately as orphan symbolic records, so count only truly extra FTS rows).
+        known = {
+            row[0] for row in self._conn.execute("SELECT symbol_id FROM symbolic_records")
+        }
+        mismatches += sum(1 for sid in fts if sid not in known)
+        return mismatches
+
+    @staticmethod
+    def _fts_row_digest(*columns: object) -> bytes:
+        h = hashlib.sha256()
+        for col in columns:
+            h.update(str(col if col is not None else "").encode("utf-8"))
+            h.update(b"\x00")
+        return h.digest()
 
     def recover_fts_index(self) -> int:
         """Atomically rebuild FTS5 index from authoritative symbolic_records + canonical_records."""
