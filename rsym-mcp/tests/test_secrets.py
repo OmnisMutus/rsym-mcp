@@ -89,6 +89,23 @@ class TestSecretPatterns(unittest.TestCase):
         self.assertIn("A=1\n", out)
         self.assertEqual(n, 2)
 
+    def test_env_line_bare_key_names(self) -> None:
+        for key in ("API_KEY", "PASSWORD", "TOKEN", "SECRET", "ACCESS_KEY", "PRIVATE_KEY"):
+            out, n = scrub_pii(f"{key}=abcd1234efgh5678")
+            self.assertEqual(out, f"{key}=[SECRET_REDACTED]", key)
+            self.assertEqual(n, 1, key)
+
+    def test_env_line_leaves_code_paths_and_substitutions(self) -> None:
+        for line in (
+            'SECRET_FILES = frozenset(',
+            'SECRET_EXTS = frozenset({".pem"})',
+            'DEFAULT_TOKEN_FILE = r"C:\\Users\\someone\\token.txt"',
+            'export AGENTBASE_API_KEY="$(openssl rand -hex 32)"',
+            'export RSYM_HTTP_TOKEN="${TOKEN_FROM_VAULT}"',
+        ):
+            out, n = scrub_pii(line)
+            self.assertEqual((out, n), (line, 0), line)
+
     def test_quoted_assignment(self) -> None:
         out, _ = scrub_pii('password = "hunter2hunter2"')
         self.assertEqual(out, 'password = "[SECRET_REDACTED]"')

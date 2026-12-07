@@ -23,13 +23,19 @@ def _prefixed_key(match: re.Match[str]) -> str:
 
 def _env_line(match: re.Match[str]) -> str:
     value = match.group("val")
-    if value.startswith(("$", "%", "<", "[")) or value.startswith("os.environ"):
+    # Leave references, code and paths alone: `${X}`, `"$(cmd)"`, `frozenset(`, `r"C:\..."`.
+    bare = value.lstrip("rRbBfF").strip("\"'")
+    if (
+        bare.startswith(("$", "%", "<", "[", "os.environ"))
+        or any(ch in value for ch in "({\\")
+        or value[:2].lower() in ('r"', "r'")
+    ):
         return match.group(0)
     return f"{match.group('key')}{match.group('sep')}{_REDACTED}"
 
 
 def _quoted_assignment(match: re.Match[str]) -> str:
-    if match.group("val").startswith("["):  # already a placeholder
+    if match.group("val").startswith(("[", "$", "%", "<")):  # placeholder or a reference
         return match.group(0)
     return f"{match.group('key')}{match.group('mid')}{match.group('q')}{_REDACTED}{match.group('q')}"
 
@@ -51,7 +57,7 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}", re.IGNORECASE), f"Bearer {_REDACTED}"),
     (
         re.compile(
-            r"^(?P<key>[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*"
+            r"^(?P<key>[ \t]*(?:export[ \t]+)?(?=[A-Z])[A-Z0-9_]*"
             r"(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]*)"
             r"(?P<sep>[ \t]*[=:][ \t]*)(?P<val>\S{8,})",
             re.MULTILINE,
