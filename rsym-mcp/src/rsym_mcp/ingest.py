@@ -14,9 +14,11 @@ makes ingestion idempotent: unchanged files are skipped by comparing SHA-256 dig
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .dsl import estimate_bpe_tokens
@@ -24,7 +26,7 @@ from .engine import RsymEngine
 from .extractors import CODE_DOMAIN
 from .hashing import scrub_pii, sha256_hex
 from .prose import clean_inline, shorten
-from .types import EVIDENCE_CLASSES, RsymStoreInput, StorageAdapter
+from .types import EVIDENCE_CLASSES, RsymStoreInput, SourceFile, StorageAdapter
 
 SKIP_DIRS = frozenset(
     {
@@ -396,6 +398,20 @@ def _canonical_digest(canonical_text: str) -> str:
     return sha256_hex(cleaned)
 
 
+def file_fingerprint(path: Path, ingested_text: str | None = None) -> tuple[int, int, str]:
+    """Return (size, st_mtime_ns, sha256 of the raw bytes) for a file on disk.
+
+    With `ingested_text`, the bytes must still decode to that text (the way collect_files
+    decodes them). If the file changed after it was read, return a fingerprint that can never
+    match, so its cards show as stale instead of fresh with old text.
+    """
+    st = path.stat()
+    raw = path.read_bytes()
+    if ingested_text is not None and raw.decode("utf-8", errors="replace").replace("\r\n", "\n") != ingested_text:
+        return -1, -1, ""
+    return st.st_size, st.st_mtime_ns, hashlib.sha256(raw).hexdigest()
+
+
 def ingest_path(
     engine: RsymEngine,
     target: str | Path,
@@ -504,6 +520,18 @@ def ingest_path(
             rec.symbol_id = res.symbolic.symbol_id
             rec.card_tokens = estimate_bpe_tokens(res.symbolic.rendered_block).tokens
 
+    if not dry_run:
+        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        tracked: list[SourceFile] = []
+        for rel, text in files:
+            abs_path = root if root.is_file() else root / rel
+            try:
+                size, mtime_ns, digest = file_fingerprint(abs_path, text)
+            except OSError:
+                continue  # vanished since it was read; leave it untracked
+            tracked.append(SourceFile(key, rel, str(abs_path), size, mtime_ns, digest, now_iso))
+        engine.upsert_source_files(tracked)
+
     if prune and storage is not None:
         for can in storage.list_canonical():
             sid = can.source_id.lower()
@@ -511,6 +539,10 @@ def ingest_path(
                 report.pruned.append(can.source_id)
                 if not dry_run:
                     storage.delete_by_canonical_id(can.id)
+        if not dry_run:
+            kept = {rel for rel, _t in files}
+            gone = [sf.rel_path for sf in storage.list_source_files(key) if sf.rel_path not in kept]
+            storage.delete_source_files(key, gone)
 
     return report
 

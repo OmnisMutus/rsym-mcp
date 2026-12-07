@@ -21,6 +21,19 @@ EVIDENCE_CLASSES: tuple[str, ...] = (
 )
 
 
+@dataclass(frozen=True)
+class SourceFile:
+    """Where an ingested file came from, kept out of record metadata so cards stay small."""
+
+    project: str
+    rel_path: str
+    abs_path: str
+    size: int
+    mtime_ns: int
+    sha256: str
+    ingested_at_iso: str
+
+
 @dataclass
 class CanonicalRecord:
     id: str
@@ -250,6 +263,12 @@ class StorageAdapter(Protocol):
     def search_symbolic(self, query: str, limit: int = 24) -> list[tuple[SymbolicRecord, float]]: ...
 
     def check_integrity(self) -> StorageIntegrityReport: ...
+
+    def upsert_source_files(self, rows: list[SourceFile]) -> None: ...
+
+    def list_source_files(self, project: str | None = None) -> list[SourceFile]: ...
+
+    def delete_source_files(self, project: str, rel_paths: list[str]) -> int: ...
 
     def purge_volatile(self) -> None: ...
 

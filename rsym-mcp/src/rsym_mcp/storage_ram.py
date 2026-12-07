@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from .hashing import tokenize_index_terms
-from .types import CanonicalRecord, StorageIntegrityReport, SymbolicRecord
+from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord
 
 
 class VolatileRamStorageAdapter:
@@ -15,6 +15,7 @@ class VolatileRamStorageAdapter:
         self._allows_durable = allows_durable
         self._canonical: dict[str, CanonicalRecord] = {}
         self._symbolic: dict[str, SymbolicRecord] = {}
+        self._source_files: dict[tuple[str, str], SourceFile] = {}
         self._seq = 0
 
     @property
@@ -139,6 +140,17 @@ class VolatileRamStorageAdapter:
             stale_drift_count=stale,
             issues=issues,
         )
+
+    def upsert_source_files(self, rows: list[SourceFile]) -> None:
+        for r in rows:
+            self._source_files[(r.project, r.rel_path)] = r
+
+    def list_source_files(self, project: str | None = None) -> list[SourceFile]:
+        rows = [r for r in self._source_files.values() if project is None or r.project == project]
+        return sorted(rows, key=lambda r: (r.project, r.rel_path))
+
+    def delete_source_files(self, project: str, rel_paths: list[str]) -> int:
+        return sum(1 for rel in rel_paths if self._source_files.pop((project, rel), None) is not None)
 
     def purge_volatile(self) -> None:
         for cid in [k for k, v in self._canonical.items() if v.tier == "volatile"]:
