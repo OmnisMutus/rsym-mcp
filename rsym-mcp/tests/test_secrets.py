@@ -166,7 +166,7 @@ class TestIngestRedactions(unittest.TestCase):
         self.assertGreater(report.redactions, 0)
         self.assertEqual(report.redacted_files, ["notes.md"])
         text = format_report(report)
-        self.assertIn("secrets redacted:", text)
+        self.assertIn("redacted (secrets, emails, phones):", text)
         self.assertIn("notes.md", text)
 
         notes = next(r for r in report.records if r.rel_path == "notes.md")
@@ -193,7 +193,7 @@ class TestIngestRedactions(unittest.TestCase):
         (self.corpus / "notes.md").unlink()
         report = ingest_path(self.engine, self.corpus, storage=self.storage)
         self.assertEqual(report.redactions, 0)
-        self.assertNotIn("secrets redacted", format_report(report))
+        self.assertNotIn("redacted (secrets", format_report(report))
 
     def test_reingest_is_unchanged(self) -> None:
         ingest_path(self.engine, self.corpus, storage=self.storage)

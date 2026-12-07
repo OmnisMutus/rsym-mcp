@@ -534,7 +534,7 @@ def format_report(report: IngestReport, max_skips: int = 12) -> str:
             "(cards are what rsym_context returns; rsym_expand returns one raw record)"
         )
     if report.redactions:
-        lines.append(f"  secrets redacted: {report.redactions} in files: {', '.join(report.redacted_files)}")
+        lines.append(f"  redacted (secrets, emails, phones): {report.redactions} in files: {', '.join(report.redacted_files)}")
     for r in report.records:
         if r.action == "failed":
             lines.append(f"  FAILED {r.source_id}: {r.error}")
