@@ -177,9 +177,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
-def _project_summaries(engine: RsymEngine) -> list[dict[str, Any]]:
+def _project_summaries(engine: RsymEngine, freshness: bool = True) -> list[dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
-    lookup = file_freshness(engine)
+    lookup = file_freshness(engine) if freshness else {}  # freshness=False skips the file-hash check (counts read as untracked)
     for can, _sym, validation in engine.index():
         row = stats.setdefault(
             can.project,
