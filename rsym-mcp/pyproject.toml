@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rsym-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Pure-Python model-independent progressive-disclosure MCP memory layer with canonical/symbolic separation, verbatim constraint retention, SHA-256 drift detection, hardened SQLite WAL + FTS5, and stdio + Streamable HTTP transports."
 readme = "README.md"
 requires-python = ">=3.10"
