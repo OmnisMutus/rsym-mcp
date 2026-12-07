@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         payload = asdict(report)
         payload["db"] = str(db_path)
+        payload["redactions"] = report.redactions
+        payload["redacted_files"] = report.redacted_files
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     else:
         sys.stdout.write(format_report(report) + f"\n  db: {db_path}\n")
