@@ -140,9 +140,11 @@ If the console script is not on PATH, use `python -m rsym_mcp.reminder_cli --db 
 
 ---
 
-## Reproducible Benchmarks & Evaluation (Measured Live)
+## Example Benchmark Outputs (One Run of `run_bench.py`, `compare_memory.py`, `public_benchmarks.py`)
 
-Every figure below comes directly from running the pure-Python scripts in this repository — zero pre-crafted cards, zero hidden API calls. See [`BENCHMARKS.md`](./BENCHMARKS.md) for full methodology, tokenizer flags (`pip install -e ".[tiktoken]"`), and reproducibility rules.
+The figures below are example outputs from one run of the pure-Python scripts in this repository (no pre-crafted cards, no hidden API calls). Numbers vary with corpus, tokenizer and version, and no test asserts them.
+
+CI runs only the schema smoke checks. The full evaluations (`run_bench.py`, `compare_memory.py`, `public_benchmarks.py`) are run by hand before a release. See [`BENCHMARKS.md`](./BENCHMARKS.md) for full methodology, tokenizer flags (`pip install -e ".[tiktoken]"`), and reproducibility rules.
 
 ### 1. 4-Corpus, 4-Baseline Evaluation (`python benchmarks/run_bench.py`)
 

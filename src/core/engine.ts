@@ -50,9 +50,8 @@ export function validateSymbolicAgainstCanonical(
   const canonicalDigestMatch =
     symbolic.verifiedCanonicalSha256 === canonical.sha256 && canonical.sha256 === liveSha;
 
-  const normalizedRendered = symbolic.renderedBlock.toLowerCase();
   const missingConstraints = canonical.constraints.filter(
-    (c) => !normalizedRendered.includes(c.toLowerCase())
+    (c) => !symbolic.renderedBlock.includes(scrubPii(c).cleaned)
   );
   const constraintsPreserved = missingConstraints.length === 0;
   const sourceLinkPresent =
@@ -582,7 +581,7 @@ export class RsymEngine {
 
       for (const c of can.constraints) {
         totalConstraints += 1;
-        if (block.toLowerCase().includes(c.toLowerCase())) {
+        if (block.includes(c)) {
           preservedConstraints += 1;
         }
       }
@@ -595,7 +594,8 @@ export class RsymEngine {
 
     const fullCanonicalPayload =
       selectedBlocks.length > 0
-        ? allCanonical
+        ? [...new Set(symbolRefs.map((r) => r.canonicalId))]
+            .map((id) => canonicalById.get(id)!)
             .map((c) => `=== CANONICAL ${c.id} (${c.sourceId}) ===\n${c.canonicalText}`)
             .join('\n\n')
         : '';
