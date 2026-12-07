@@ -169,9 +169,11 @@ class RsymContextRef:
 class RsymContextResult:
     query: str
     matched_count: int
-    total_records: int
+    total_records: int  # records in memory (all stores), not just those returned
     symbol_refs: list[RsymContextRef]
     context_payload: str
+    # canonical_tokens / tokens_saved / reduction_pct use the source text of the
+    # returned records (symbol_refs) as the baseline, not the whole memory.
     canonical_tokens: TokenEstimate
     symbolic_tokens: TokenEstimate
     tokens_saved: int
