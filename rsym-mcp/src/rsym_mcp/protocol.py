@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import datetime, timezone
 from typing import Any
 
-from .brief import build_brief
+from .brief import build_brief, render_brief
+from .dsl import estimate_bpe_tokens
 from .engine import RsymEngine
 from .freshness import MISSING, STALE, UNTRACKED, card_freshness, file_freshness, record_file_key, record_freshness, scoped_freshness
 from .types import (
@@ -14,11 +17,14 @@ from .types import (
     RsymReindexInput,
     RsymStoreInput,
     RsymUpdateCanonicalInput,
+    UsageRow,
 )
 
 SERVER_NAME = "rsym-mcp"
 SERVER_VERSION = "0.2.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
+
+_GROUP_BY = ("tool", "project", "client", "day")
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -153,6 +159,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "List the projects in RSYM memory with record and file counts (plus stale, missing and untracked file counts), so you know what has a brief.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "rsym_usage",
+        "description": (
+            "Report how many tokens RSYM served versus the raw source text those answers covered, from the per-call "
+            "usage log (rsym_context, rsym_index, rsym_expand, rsym_projects; no query text or content is stored). "
+            "Grouped by tool, project, client or day. raw-equivalent is an upper bound on savings: an agent might not have read all of it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since": {"type": "string", "description": "ISO date or datetime (UTC if no zone); only calls at or after it."},
+                "group_by": {"type": "string", "enum": list(_GROUP_BY), "default": "tool"},
+            },
+        },
+    },
 ]
 
 
@@ -215,8 +236,111 @@ def _opt_str_list(value: Any) -> list[str] | None:
     return [str(v) for v in value]
 
 
+_CAVEAT = (
+    "raw-equivalent = source text of the records each answer covered; an agent might not have read all of it, "
+    "so this is an upper bound on savings."
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _log_usage(engine: RsymEngine, tool_name: str, result: dict[str, Any], usage: dict[str, Any]) -> None:
+    """Append one usage row for a successful read call. Never raises: logging must not break a tool call."""
+    try:
+        if not usage or result.get("isError") or os.environ.get("RSYM_USAGE_LOG", "").strip() == "0":
+            return
+        text = "\n".join(str(b.get("text", "")) for b in result.get("content", []) if isinstance(b, dict))
+        engine.append_usage(
+            UsageRow(
+                ts_iso=_utc_now_iso(),
+                tool=str(usage.get("label") or tool_name),
+                project="_".join(str(usage.get("project") or "").strip().upper().split()),  # same form the engine stores
+                client=os.environ.get("RSYM_CLIENT", "").strip() or "unknown",
+                served_tokens=estimate_bpe_tokens(text).tokens,
+                raw_equivalent_tokens=int(usage.get("raw", 0)),
+                records=int(usage.get("records", 0)),
+            )
+        )
+    except Exception:
+        pass
+
+
+def _since_iso(value: Any) -> str | None:
+    """Normalise an ISO date or datetime (naive = UTC) to the stored timestamp format."""
+    text = str(value).strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _usage_stats(rows: list[UsageRow]) -> dict[str, Any]:
+    served = sum(r.served_tokens for r in rows)
+    raw = sum(r.raw_equivalent_tokens for r in rows)
+    return {
+        "calls": len(rows),
+        "servedTokens": served,
+        "rawEquivalentTokens": raw,
+        "savedTokens": raw - served,
+        "ratio": round(raw / served, 1) if served else None,
+    }
+
+
+def _usage_report(engine: RsymEngine, args: dict[str, Any]) -> dict[str, Any]:
+    def fail(msg: str) -> dict[str, Any]:
+        return {"isError": True, "content": [{"type": "text", "text": msg}]}
+
+    group_by = args.get("group_by") or "tool"
+    if group_by not in _GROUP_BY:
+        return fail(f"rsym_usage group_by must be one of {', '.join(_GROUP_BY)}.")
+    since = None
+    if args.get("since"):
+        try:
+            since = _since_iso(args["since"])
+        except ValueError:
+            return fail("rsym_usage since must be an ISO date or datetime, e.g. 2026-01-31 or 2026-01-31T09:00:00Z.")
+    rows = engine.list_usage(since)
+    buckets: dict[str, list[UsageRow]] = {}
+    for r in rows:
+        key = r.ts_iso[:10] if group_by == "day" else str(getattr(r, group_by)) or "(none)"
+        buckets.setdefault(key, []).append(r)
+    groups = [{"group": k, **_usage_stats(v)} for k, v in sorted(buckets.items())]
+    totals = _usage_stats(rows)
+
+    def line(label: str, s: dict[str, Any]) -> str:
+        ratio = "n/a" if s["ratio"] is None else f"{s['ratio']}x"
+        return f"{label:<24} {s['calls']:>6} {s['servedTokens']:>10} {s['rawEquivalentTokens']:>10} {s['savedTokens']:>10} {ratio:>8}"
+
+    text = "\n".join(
+        [f"# RSYM_USAGE (by {group_by}{', since ' + since if since else ''})", f"{group_by:<24} {'calls':>6} {'served':>10} {'raw-equiv':>10} {'saved':>10} {'ratio':>8}"]
+        + [line(str(g["group"]), g) for g in groups]
+        + [line("TOTAL", totals), _CAVEAT]
+    )
+    return {
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": {"groupBy": group_by, "since": since, "totals": totals, "groups": groups, "caveat": _CAVEAT},
+    }
+
+
 def dispatch_tool_call(engine: RsymEngine, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Execute one of the RSYM MCP tools and return an MCP tool result dict."""
+    """Execute one of the RSYM MCP tools and return an MCP tool result dict.
+
+    Successful read-tool calls are logged to the usage table (see `_log_usage`); write tools and rsym_usage are not.
+    """
+    usage: dict[str, Any] = {}
+    result = _dispatch(engine, tool_name, args, usage)
+    _log_usage(engine, tool_name, result, usage)
+    return result
+
+
+def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: dict[str, Any]) -> dict[str, Any]:
+    if tool_name == "rsym_usage":
+        return _usage_report(engine, args)
+
     if tool_name == "rsym_context":
         query = args.get("query", "")
         if not isinstance(query, str) or not query.strip():
@@ -250,12 +374,21 @@ def dispatch_tool_call(engine: RsymEngine, tool_name: str, args: dict[str, Any])
                 for r in res.symbol_refs
             ],
         }
+        # Raw-equivalent = source text of the records this answer returned. Not
+        # res.canonical_tokens: that covers every record in memory, not the matches.
+        raw = 0
+        for r in res.symbol_refs:
+            exp = engine.expand(r.symbol_id)
+            if exp.ok and exp.canonical is not None:
+                raw += estimate_bpe_tokens(exp.canonical.canonical_text).tokens
+        usage.update(raw=raw, records=res.matched_count)
         return {
             "content": [{"type": "text", "text": f"{res.context_payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]
         }
 
     if tool_name == "rsym_projects":
         projects = _project_summaries(engine)
+        usage.update(raw=0, records=len(projects))  # pure overhead: counts against the savings
         return {"content": [{"type": "text", "text": json.dumps(projects, indent=2)}], "structuredContent": {"projects": projects}}
 
     if tool_name == "rsym_index":
@@ -263,8 +396,18 @@ def dispatch_tool_call(engine: RsymEngine, tool_name: str, args: dict[str, Any])
         source_prefix = str(args["source_prefix"]) if args.get("source_prefix") else None
         if args.get("format") == "json":
             cards = _index_cards(engine, project, source_prefix)
+            scoped = engine.index(project=project, source_prefix=source_prefix)
+            usage.update(
+                label="rsym_index:json",  # UI data (Workbench tab), kept apart from agent reads
+                project=project,
+                raw=sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in scoped),
+                records=len(scoped),
+            )
             return {"content": [{"type": "text", "text": json.dumps(cards, ensure_ascii=False)}], "structuredContent": {"cards": cards}}
-        text = build_brief(engine, project=project, source_prefix=source_prefix, max_tokens=int(args.get("max_tokens") or 2000))
+        text, raw_tokens, n_records = render_brief(
+            engine, project=project, source_prefix=source_prefix, max_tokens=int(args.get("max_tokens") or 2000)
+        )
+        usage.update(project=project, raw=raw_tokens, records=n_records)
         return {"content": [{"type": "text", "text": text}]}
 
     if tool_name == "rsym_ingest":
@@ -301,6 +444,7 @@ def dispatch_tool_call(engine: RsymEngine, tool_name: str, args: dict[str, Any])
             if record_freshness(engine, res.canonical) in (STALE, MISSING)
             else []
         )
+        usage.update(project=res.canonical.project, raw=estimate_bpe_tokens(res.canonical.canonical_text).tokens, records=1)
         text = "\n".join(
             warning
             + [

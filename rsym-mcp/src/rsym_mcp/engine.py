@@ -28,6 +28,7 @@ from .types import (
     RsymUpdateCanonicalInput,
     RsymUpdateCanonicalResult,
     SourceFile,
+    UsageRow,
     StorageAdapter,
     StorageIntegrityReport,
     SymbolicRecord,
@@ -136,6 +137,12 @@ class RsymEngine:
 
     def delete_source_files(self, project: str, rel_paths: list[str]) -> int:
         return self._primary_storage.delete_source_files(project, rel_paths)
+
+    def append_usage(self, row: UsageRow) -> None:
+        self._primary_storage.append_usage(row)
+
+    def list_usage(self, since_iso: str | None = None) -> list[UsageRow]:
+        return self._primary_storage.list_usage(since_iso)
 
     def store(self, inp: RsymStoreInput) -> RsymStoreResult:
         """MCP tool `rsym_store`: PII-scrub, enforce durable/volatile boundary, auto-extract constraints & verify."""
