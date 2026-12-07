@@ -568,8 +568,11 @@ class RsymEngine:
             if selected_blocks
             else f"# RSYM_CONTEXT_EMPTY\nQUERY: {query or '(empty)'}\nMATCHED: 0 records"
         )
+        # Baseline = source text of the records actually returned in this answer
+        # (what the agent would have read by opening those records), NOT all memory.
+        returned_canonical = [can_by_id[ref.canonical_id] for ref in symbol_refs]
         full_canonical_payload = (
-            "\n\n".join(f"=== CANONICAL {c.id} ({c.source_id}) ===\n{c.canonical_text}" for c in all_canonical)
+            "\n\n".join(f"=== CANONICAL {c.id} ({c.source_id}) ===\n{c.canonical_text}" for c in returned_canonical)
             if selected_blocks
             else ""
         )

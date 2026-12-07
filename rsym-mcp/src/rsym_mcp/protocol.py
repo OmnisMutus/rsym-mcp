@@ -353,6 +353,8 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
                 auto_expand_if_under_tokens=int(args.get("auto_expand_if_under_tokens", 0)),
             )
         )
+        # canonicalTokens / reductionPct: baseline is the source text of the returned
+        # records (symbolRefs); totalRecords is the size of memory.
         meta = {
             "matchedCount": res.matched_count,
             "totalRecords": res.total_records,
