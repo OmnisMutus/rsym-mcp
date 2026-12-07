@@ -4,12 +4,71 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 
-_PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+_REDACTED = "[SECRET_REDACTED]"
+_KNOWN_KEY_FORMS = ("sk-ant-", "sk-proj-", "sk_live_", "sk_test_", "pk_live_", "pk_test_", "rk_live_")
+
+
+def _prefixed_key(match: re.Match[str]) -> str:
+    """Redact sk-/pk-/rk- keys, but leave snake_case identifiers (skip_unchanged_records) alone."""
+    token = match.group(0)
+    if token.lower().startswith(_KNOWN_KEY_FORMS):
+        return _REDACTED
+    tail = token[3:]
+    if len(tail) >= 20 and any(ch.isdigit() for ch in tail):
+        return _REDACTED
+    return token
+
+
+def _env_line(match: re.Match[str]) -> str:
+    value = match.group("val")
+    if value.startswith(("$", "%", "<", "[")) or value.startswith("os.environ"):
+        return match.group(0)
+    return f"{match.group('key')}{match.group('sep')}{_REDACTED}"
+
+
+def _quoted_assignment(match: re.Match[str]) -> str:
+    if match.group("val").startswith("["):  # already a placeholder
+        return match.group(0)
+    return f"{match.group('key')}{match.group('mid')}{match.group('q')}{_REDACTED}{match.group('q')}"
+
+
+# Order matters: multi-line blocks first, then specific token shapes, then generic assignments,
+# then PII. Bare hex strings (SHA-256, git SHAs, UUIDs) are deliberately never matched.
+_PII_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
+    (
+        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL),
+        "[PRIVATE_KEY_REDACTED]",
+    ),
+    (re.compile(r"\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}"), _prefixed_key),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"), _REDACTED),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}\b"), _REDACTED),
+    (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b"), _REDACTED),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), _REDACTED),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _REDACTED),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), _REDACTED),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}", re.IGNORECASE), f"Bearer {_REDACTED}"),
+    (
+        re.compile(
+            r"^(?P<key>[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*"
+            r"(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]*)"
+            r"(?P<sep>[ \t]*[=:][ \t]*)(?P<val>\S{8,})",
+            re.MULTILINE,
+        ),
+        _env_line,
+    ),
+    (
+        re.compile(
+            r"(?P<key>password|passwd|secret|token|api_key|apikey|access_key|client_secret|auth_token)"
+            r"(?P<mid>[\"']?\s*[:=]\s*)(?P<q>[\"'])(?P<val>[^\s\"']{8,})(?P=q)",
+            re.IGNORECASE,
+        ),
+        _quoted_assignment,
+    ),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[EMAIL_REDACTED]"),
     (re.compile(r"\b(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}\b"), "[PHONE_REDACTED]"),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[SSN_REDACTED]"),
-    (re.compile(r"\b(?:sk|pk|ghp|gho|xoxb|AIza)[A-Za-z0-9_-]{16,}\b"), "[SECRET_REDACTED]"),
 ]
 
 _STOP_WORDS = frozenset(
@@ -28,12 +87,25 @@ def sha256_hex(text: str) -> str:
 
 
 def scrub_pii(raw: str) -> tuple[str, int]:
-    """Deterministically scrub emails, phone numbers, SSNs, and API secret prefixes."""
+    """Deterministically scrub secrets (keys, tokens, PEM blocks, credential assignments), emails, phones, SSNs."""
     cleaned = raw
     redactions = 0
     for pattern, replacement in _PII_PATTERNS:
-        cleaned, count = pattern.subn(replacement, cleaned)
-        redactions += count
+        if callable(replacement):
+            hits = 0
+
+            def _sub(m: re.Match[str], _fn=replacement) -> str:
+                nonlocal hits
+                out = _fn(m)
+                if out != m.group(0):
+                    hits += 1
+                return out
+
+            cleaned = pattern.sub(_sub, cleaned)
+            redactions += hits
+        else:
+            cleaned, count = pattern.subn(replacement, cleaned)
+            redactions += count
     return cleaned, redactions
 
 
