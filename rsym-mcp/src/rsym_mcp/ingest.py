@@ -274,7 +274,15 @@ def split_sections(text: str, max_chars: int) -> list[str]:
     if cur:
         parts.append(cur)
 
-    return [p.strip() for p in parts if len(p.strip()) >= MIN_CANONICAL_CHARS] or [text[:max_chars]]
+    # A leftover too short to be a record of its own joins a neighbour (so that part may
+    # exceed max_chars by a few characters); nothing is discarded.
+    merged: list[str] = []
+    for p in parts:
+        if merged and min(len(p.strip()), len(merged[-1].strip())) < MIN_CANONICAL_CHARS:
+            merged[-1] += p
+        else:
+            merged.append(p)
+    return [p.strip() for p in merged if p.strip()]
 
 
 MARKDOWN_EXTS = frozenset({".md", ".markdown", ".mdx"})
@@ -360,8 +368,22 @@ def plan_parts(text: str, rel_path: str, max_chars: int) -> list[PlannedPart]:
     if cur:
         groups.append(cur)
 
-    parts: list[PlannedPart] = []
+    # A group too short to be a record (a lone heading) joins the next one, or the last.
+    whole: list[list[_Block]] = []
+    carry: list[_Block] = []
     for g in groups:
+        carry += g
+        if len("".join(b.text for b in carry).strip()) >= MIN_CANONICAL_CHARS:
+            whole.append(carry)
+            carry = []
+    if carry:
+        if whole:
+            whole[-1] += carry
+        else:
+            whole.append(carry)
+
+    parts: list[PlannedPart] = []
+    for g in whole:
         body = "".join(b.text for b in g).strip()
         first = next((b for b in g if b.level), None)
         section = _section_label(first.path) if first else ""
@@ -375,7 +397,7 @@ def plan_parts(text: str, rel_path: str, max_chars: int) -> list[PlannedPart]:
             for k, piece in enumerate(pieces, start=1):
                 label = section if k == 1 else f"{section} (cont. {k}/{len(pieces)})"
                 parts.append(PlannedPart(body=piece, section=label, covers=covers if k == 1 else []))
-        elif len(body) >= MIN_CANONICAL_CHARS:
+        elif body:
             parts.append(PlannedPart(body=body, section=section, covers=covers))
     return parts or [PlannedPart(body=text)]
 
