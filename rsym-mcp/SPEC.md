@@ -25,10 +25,10 @@ Powered by Python 3.10+ stdlib `sqlite3` with FTS5 (`isolation_level=None`, expl
 
 - Pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000` (clamped `500..30000`).
 - Tables:
-  - `rsym_meta(key PRIMARY KEY, value)` — stores `schema_version` (`3`) and monotonic `next_seq`.
+  - `rsym_meta(key PRIMARY KEY, value)` — stores `schema_version` (`3`), monotonic `next_seq`, and `fts_rowid_keyed` (`1` once `symbolic_fts` rows are keyed by rowid, see below).
   - `canonical_records(id PRIMARY KEY, source_id UNIQUE, ..., tier CHECK (tier = 'durable'), sha256)`
   - `symbolic_records(symbol_id PRIMARY KEY, canonical_id REFERENCES canonical_records(id) ON DELETE CASCADE, ..., verified_canonical_sha256)`
-  - `symbolic_fts USING fts5(symbol_id UNINDEXED, project, source_id, title, rendered_block, index_terms)`
+  - `symbolic_fts USING fts5(symbol_id UNINDEXED, project, source_id, title, rendered_block, index_terms)`. Each row's rowid is the rowid of its `symbolic_records` row (kept stable by the `ON CONFLICT DO UPDATE` upsert), so a card's search row is removed by rowid instead of a scan of the UNINDEXED `symbol_id`. A database without the `fts_rowid_keyed` marker is realigned once on open. Rows an older build writes afterwards are still found by a `symbol_id` fallback, and `recover_fts_index()` realigns them. The TypeScript port uses the same marker and layout.
 - Upserts: Strictly `INSERT ... ON CONFLICT(...) DO UPDATE` (never `INSERT OR REPLACE` on FK parent tables).
 - Self-healing: `check_integrity()` runs `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, orphan checks, FTS5 row-count parity, and stale-drift counts; `recover_fts_index()` atomically rebuilds `symbolic_fts` from authoritative tables.
 

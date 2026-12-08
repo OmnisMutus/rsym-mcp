@@ -12,6 +12,12 @@ from .hashing import tokenize_index_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 SQLITE_SCHEMA_VERSION = 3
+
+# rsym_meta key, set to "1" once every symbolic_fts row sits at the rowid of its symbolic_records
+# row. Shared with the TypeScript port (FTS_ROWID_KEYED_META in src/storage/sqlite.ts): both ports
+# realign on open when it is missing and keep rows aligned on every write, so one database file can
+# move between them. It is separate from schema_version, which the two ports number differently.
+FTS_ROWID_KEYED_META = "fts_rowid_keyed"
 _T = TypeVar("_T")
 
 
@@ -182,6 +188,20 @@ class SqliteStorageAdapter:
                 # EXISTS). No data change; older servers only migrate when the version is < 2.
                 self._set_meta("schema_version", str(SQLITE_SCHEMA_VERSION))
 
+            # Idempotent and version-independent, as in the TypeScript port: completes the set of
+            # lower() indexes so find_symbolic_by_ref's OR lookup uses SQLite's multi-index OR plan
+            # instead of a full scan (it runs on every store and expand).
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_symbolic_canonical_lower ON symbolic_records(lower(canonical_id))"
+            )
+
+            # One-time realignment. Older layouts let FTS5 pick its own rowids, so removing a card's
+            # row scanned the whole table (symbol_id is UNINDEXED). Rebuilding with the
+            # symbolic_records rowids turns that delete into a rowid lookup.
+            if self._get_meta(FTS_ROWID_KEYED_META) != "1":
+                self._rebuild_fts_rows()
+                self._set_meta(FTS_ROWID_KEYED_META, "1")
+
             if self._get_meta("next_seq") is None:
                 self._set_meta("next_seq", "0")
 
@@ -296,11 +316,11 @@ class SqliteStorageAdapter:
             ).fetchone()
             if existing is not None and existing["id"] != canonical.id:
                 old_syms = self._conn.execute(
-                    "SELECT symbol_id FROM symbolic_records WHERE canonical_id = ?",
+                    "SELECT rowid, symbol_id FROM symbolic_records WHERE canonical_id = ?",
                     (existing["id"],),
                 ).fetchall()
                 for s in old_syms:
-                    self._conn.execute("DELETE FROM symbolic_fts WHERE symbol_id = ?", (s["symbol_id"],))
+                    self._delete_fts_row(s["rowid"], s["symbol_id"])
                 self._conn.execute("DELETE FROM canonical_records WHERE id = ?", (existing["id"],))
 
             self._conn.execute(
@@ -336,6 +356,10 @@ class SqliteStorageAdapter:
                     canonical.sha256,
                 ),
             )
+
+            prior = self._conn.execute(
+                "SELECT rowid FROM symbolic_records WHERE symbol_id = ?", (symbolic.symbol_id,)
+            ).fetchone()
 
             self._conn.execute(
                 """INSERT INTO symbolic_records (
@@ -373,10 +397,18 @@ class SqliteStorageAdapter:
                 ),
             )
 
-            self._conn.execute("DELETE FROM symbolic_fts WHERE symbol_id = ?", (symbolic.symbol_id,))
-            self._conn.execute(
-                """INSERT INTO symbolic_fts (symbol_id, project, source_id, title, rendered_block, index_terms)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+            # ON CONFLICT DO UPDATE keeps an existing row's rowid, so the card's FTS row is found by it.
+            if prior is not None:
+                rowid = int(prior["rowid"])
+                self._delete_fts_row(rowid, symbolic.symbol_id)
+            else:
+                rowid = int(
+                    self._conn.execute(
+                        "SELECT rowid FROM symbolic_records WHERE symbol_id = ?", (symbolic.symbol_id,)
+                    ).fetchone()[0]
+                )
+            self._insert_fts_row(
+                rowid,
                 (
                     symbolic.symbol_id,
                     symbolic.project,
@@ -388,6 +420,65 @@ class SqliteStorageAdapter:
             )
 
         self._run_in_tx(_tx)
+
+    def _delete_fts_row(self, rowid: int, symbol_id: str) -> None:
+        """Remove a card's FTS row by its symbolic_records rowid. Caller holds the transaction.
+
+        Falls back to the symbol_id scan only when the row is not where expected: a build from
+        before the realignment that writes to this database afterwards lets FTS5 pick the rowid.
+        """
+        cur = self._conn.execute(
+            "DELETE FROM symbolic_fts WHERE rowid = ? AND symbol_id = ?", (rowid, symbol_id)
+        )
+        if cur.rowcount == 0:
+            self._conn.execute("DELETE FROM symbolic_fts WHERE symbol_id = ?", (symbol_id,))
+
+    def _insert_fts_row(self, rowid: int, cols: tuple[str, str, str, str, str, str]) -> None:
+        """Insert a card's FTS row at its symbolic_records rowid. Caller holds the transaction.
+
+        If another card's row already holds that rowid (written by an older build), let FTS5 pick
+        one; _delete_fts_row still finds it.
+        """
+        taken = self._conn.execute("SELECT 1 FROM symbolic_fts WHERE rowid = ?", (rowid,)).fetchone()
+        if taken is not None:
+            self._conn.execute(
+                """INSERT INTO symbolic_fts (symbol_id, project, source_id, title, rendered_block, index_terms)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                cols,
+            )
+        else:
+            self._conn.execute(
+                """INSERT INTO symbolic_fts (rowid, symbol_id, project, source_id, title, rendered_block, index_terms)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (rowid, *cols),
+            )
+
+    def _rebuild_fts_rows(self) -> int:
+        """Clear symbolic_fts and re-insert every card at its symbolic_records rowid. Caller holds the transaction."""
+        self._conn.execute("DELETE FROM symbolic_fts;")
+        rows = self._conn.execute(
+            """SELECT s.rowid AS rid, s.symbol_id, s.project, s.source_id, c.title, s.rendered_block,
+                      s.index_terms_json
+               FROM symbolic_records s
+               JOIN canonical_records c ON c.id = s.canonical_id"""
+        ).fetchall()
+        self._conn.executemany(
+            """INSERT INTO symbolic_fts (rowid, symbol_id, project, source_id, title, rendered_block, index_terms)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    r["rid"],
+                    r["symbol_id"],
+                    r["project"],
+                    r["source_id"],
+                    r["title"],
+                    r["rendered_block"],
+                    " ".join(json.loads(r["index_terms_json"])),
+                )
+                for r in rows
+            ],
+        )
+        return len(rows)
 
     def update_canonical_record(self, canonical: CanonicalRecord) -> None:
         """Atomically update canonical text/digest WITHOUT touching symbolic card (marks STALE_DRIFT)."""
@@ -424,10 +515,10 @@ class SqliteStorageAdapter:
     def delete_by_canonical_id(self, canonical_id: str) -> bool:
         def _tx() -> bool:
             syms = self._conn.execute(
-                "SELECT symbol_id FROM symbolic_records WHERE canonical_id = ?", (canonical_id,)
+                "SELECT rowid, symbol_id FROM symbolic_records WHERE canonical_id = ?", (canonical_id,)
             ).fetchall()
             for s in syms:
-                self._conn.execute("DELETE FROM symbolic_fts WHERE symbol_id = ?", (s["symbol_id"],))
+                self._delete_fts_row(s["rowid"], s["symbol_id"])
             cur = self._conn.execute("DELETE FROM canonical_records WHERE id = ?", (canonical_id,))
             return cur.rowcount > 0
 
@@ -593,30 +684,13 @@ class SqliteStorageAdapter:
         return h.digest()
 
     def recover_fts_index(self) -> int:
-        """Atomically rebuild FTS5 index from authoritative symbolic_records + canonical_records."""
+        """Atomically rebuild the FTS5 index from authoritative symbolic_records + canonical_records,
+        keyed by symbolic_records rowid (which also realigns rows an older build wrote)."""
 
         def _tx() -> int:
-            self._conn.execute("DELETE FROM symbolic_fts;")
-            rows = self._conn.execute(
-                """SELECT s.symbol_id, s.project, s.source_id, c.title, s.rendered_block, s.index_terms_json
-                   FROM symbolic_records s
-                   JOIN canonical_records c ON c.id = s.canonical_id"""
-            ).fetchall()
-            for r in rows:
-                terms = json.loads(r["index_terms_json"])
-                self._conn.execute(
-                    """INSERT INTO symbolic_fts (symbol_id, project, source_id, title, rendered_block, index_terms)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
-                    (
-                        r["symbol_id"],
-                        r["project"],
-                        r["source_id"],
-                        r["title"],
-                        r["rendered_block"],
-                        " ".join(terms),
-                    ),
-                )
-            return len(rows)
+            n = self._rebuild_fts_rows()
+            self._set_meta(FTS_ROWID_KEYED_META, "1")
+            return n
 
         return self._run_in_tx(_tx)
 
