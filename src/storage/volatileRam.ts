@@ -19,6 +19,41 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
   private canonical = new Map<string, CanonicalRecord>();
   private symbolic = new Map<string, SymbolicRecord>();
   private seq = 0;
+  /** O(1) ref lookup: `sym:` / `src:` / `can:` + lowercased ID -> symbolId. Kept in step with `symbolic`. */
+  private refIndex = new Map<string, string>();
+  /** Per-card index-term set, built once per card instead of on every search. */
+  private termSets = new WeakMap<SymbolicRecord, Set<string>>();
+
+  private refKeys(sym: SymbolicRecord): string[] {
+    return [
+      `sym:${sym.symbolId.toLowerCase()}`,
+      `src:${sym.sourceId.toLowerCase()}`,
+      `can:${sym.canonicalId.toLowerCase()}`,
+    ];
+  }
+
+  private putSymbolic(sym: SymbolicRecord): void {
+    const previous = this.symbolic.get(sym.symbolId);
+    if (previous) this.dropSymbolic(previous);
+    this.symbolic.set(sym.symbolId, sym);
+    for (const key of this.refKeys(sym)) this.refIndex.set(key, sym.symbolId);
+  }
+
+  private dropSymbolic(sym: SymbolicRecord): void {
+    this.symbolic.delete(sym.symbolId);
+    for (const key of this.refKeys(sym)) {
+      if (this.refIndex.get(key) === sym.symbolId) this.refIndex.delete(key);
+    }
+  }
+
+  private termSetFor(sym: SymbolicRecord): Set<string> {
+    let set = this.termSets.get(sym);
+    if (!set) {
+      set = new Set(sym.indexTerms);
+      this.termSets.set(sym, set);
+    }
+    return set;
+  }
 
   constructor(opts?: { allowsDurable?: boolean }) {
     this.allowsDurable = opts?.allowsDurable ?? true;
@@ -37,7 +72,7 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
       }
     }
     this.canonical.set(canonical.id, canonical);
-    this.symbolic.set(symbolic.symbolId, symbolic);
+    this.putSymbolic(symbolic);
   }
 
   updateCanonicalRecord(canonical: CanonicalRecord): void {
@@ -49,9 +84,9 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
 
   deleteByCanonicalId(canonicalId: string): boolean {
     const existed = this.canonical.delete(canonicalId);
-    for (const [symId, sym] of this.symbolic.entries()) {
+    for (const sym of [...this.symbolic.values()]) {
       if (sym.canonicalId === canonicalId) {
-        this.symbolic.delete(symId);
+        this.dropSymbolic(sym);
       }
     }
     return existed;
@@ -96,16 +131,15 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
     return this.canonical.get(id) ?? null;
   }
 
+  countCanonical(): number {
+    return this.canonical.size;
+  }
+
   findSymbolicByRef(refId: string): SymbolicRecord | null {
     const lower = refId.toLowerCase();
-    for (const sym of this.symbolic.values()) {
-      if (
-        sym.symbolId.toLowerCase() === lower ||
-        sym.sourceId.toLowerCase() === lower ||
-        sym.canonicalId.toLowerCase() === lower
-      ) {
-        return sym;
-      }
+    for (const prefix of ['sym:', 'src:', 'can:']) {
+      const symbolId = this.refIndex.get(prefix + lower);
+      if (symbolId !== undefined) return this.symbolic.get(symbolId) ?? null;
     }
     return null;
   }
@@ -125,7 +159,7 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
         const lowerTitle = can.title.toLowerCase();
         const lowerProj = sym.project.toLowerCase();
         const lowerSource = sym.sourceId.toLowerCase();
-        const termSet = new Set(sym.indexTerms);
+        const termSet = this.termSetFor(sym);
 
         for (const qt of queryTerms) {
           if (lowerProj.includes(qt) || lowerSource.includes(qt)) {
@@ -154,9 +188,9 @@ export class VolatileRamStorageAdapter implements StorageAdapter {
         this.canonical.delete(id);
       }
     }
-    for (const [symId, sym] of this.symbolic.entries()) {
+    for (const sym of [...this.symbolic.values()]) {
       if (sym.tier === 'volatile') {
-        this.symbolic.delete(symId);
+        this.dropSymbolic(sym);
       }
     }
   }

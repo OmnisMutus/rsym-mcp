@@ -173,6 +173,8 @@ export interface StorageAdapter {
   nextSequence(): number;
   savePair(canonical: CanonicalRecord, symbolic: SymbolicRecord): void;
   listCanonical(): CanonicalRecord[];
+  /** Number of canonical records, without loading them. */
+  countCanonical(): number;
   listSymbolic(): SymbolicRecord[];
   getCanonicalById(id: string): CanonicalRecord | null;
   findSymbolicByRef(refId: string): SymbolicRecord | null;
