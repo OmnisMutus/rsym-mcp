@@ -1,0 +1,58 @@
+name: Python
+
+# CI for the pure-Python port in rsym-mcp/. GitHub only runs workflows from the
+# repository-root .github/workflows/, so this replaces rsym-mcp/.github/workflows/ci.yml,
+# which never ran.
+#
+# No path filters on purpose: a required status check that is filtered out stays
+# "pending" forever on PRs that don't touch the port.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-matrix:
+    name: python (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: rsym-mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e .
+      - run: python -W error -m rsym_mcp.pack_cli demo/sample_repo > /dev/null
+      - run: python -m unittest discover -s tests -v
+      - run: python benchmarks/run_bench.py
+      - run: python benchmarks/compare_memory.py
+      - run: python benchmarks/public_benchmarks.py --suite all
+      - run: python benchmarks/economics.py
+      - run: python benchmarks/eval_llm.py --provider dry-run
+      - run: python demo/run_demo.py
+      - run: python examples/agent_sdk_tools.py
+      - run: python examples/langgraph_memory.py
+
+  # Single stable check name to require in branch protection ("python"), so the
+  # protection rule doesn't need to list every matrix entry.
+  python:
+    name: python
+    if: always()
+    needs: python-matrix
+    runs-on: ubuntu-latest
+    steps:
+      - name: All Python versions passed
+        run: |
+          if [ "${{ needs.python-matrix.result }}" != "success" ]; then
+            echo "python-matrix result: ${{ needs.python-matrix.result }}"
+            exit 1
+          fi
