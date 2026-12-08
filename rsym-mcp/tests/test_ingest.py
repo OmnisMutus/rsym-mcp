@@ -23,7 +23,7 @@ from rsym_mcp import (  # noqa: E402
     ingest_path,
 )
 from rsym_mcp.brief import build_brief  # noqa: E402
-from rsym_mcp.ingest import split_sections  # noqa: E402
+from rsym_mcp.ingest import plan_parts, split_sections  # noqa: E402
 from rsym_mcp.ingest_cli import main as ingest_main  # noqa: E402
 
 
@@ -68,6 +68,20 @@ class TestSplitSections(unittest.TestCase):
         parts = split_sections(text, 1000)
         self.assertEqual("".join(parts), text)
         self.assertTrue(all(len(p) <= 1000 for p in parts))
+
+    def test_short_leftover_is_kept_with_its_neighbour(self) -> None:
+        # A fragment under MIN_CANONICAL_CHARS must not vanish, wherever it falls.
+        for text in ("x" * 1000 + "}}", "# Index\n\n" + "y" * 1000, "z" * 1000 + "\n\nend.\n\n" + "w" * 1000):
+            parts = split_sections(text, 1000)
+            self.assertEqual("".join("".join(parts).split()), "".join(text.split()))
+
+    def test_markdown_heading_alone_in_its_group_is_kept(self) -> None:
+        big = "```\n" + "row of output\n" * 200 + "```"
+        for text in (f"## Audit\n\n## Rows\n{big}", f"## Intro\n\n{big}\n## End\n", f"## A\n{big}\n## B\n## C\n{big}"):
+            for max_chars in (500, 1000, 3000):
+                parts = plan_parts(text, "doc.md", max_chars)
+                joined = "".join(p.body for p in parts)
+                self.assertEqual("".join(joined.split()), "".join(text.split()), (text[:20], max_chars))
 
 
 class TestIngestPath(unittest.TestCase):
