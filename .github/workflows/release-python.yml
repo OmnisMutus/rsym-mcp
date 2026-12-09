@@ -1,0 +1,122 @@
+name: Release Python package
+
+# Publishes the Python package in rsym-mcp/ to PyPI with trusted publishing (OIDC):
+# no API token is stored in this repository.
+#
+# One-time setup (see rsym-mcp/RELEASING.md):
+#   PyPI  -> add a trusted publisher: owner OmnisMutus, repo rsym-mcp,
+#            workflow release-python.yml, environment pypi
+#   (optional) TestPyPI -> same, with environment testpypi
+#
+# Triggers:
+#   - Publishing a GitHub release whose tag is v<version>, where <version> must equal
+#     the version in rsym-mcp/pyproject.toml. Builds that tag and publishes to PyPI.
+#   - Manual run (Actions -> Release Python package -> Run workflow): choose testpypi
+#     or pypi and the git ref to build (e.g. an existing tag such as v0.3.0).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to publish"
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+      ref:
+        description: "Git ref to build (tag, branch or SHA). Empty = the branch this run starts from."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.ref || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read package version
+        id: version
+        working-directory: rsym-mcp
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Package version: $version"
+
+      - name: Tag must match the package version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Release tag '$TAG' does not match rsym-mcp/pyproject.toml version 'v$VERSION'. Nothing was published."
+            exit 1
+          fi
+
+      - name: Run the test suite
+        working-directory: rsym-mcp
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m unittest discover -s tests
+
+      - name: Build sdist and wheel
+        working-directory: rsym-mcp
+        run: |
+          python -m pip install build twine
+          python -m build --outdir ../dist
+          python -m twine check --strict ../dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/rsym-mcp/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: build
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rsym-mcp/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
