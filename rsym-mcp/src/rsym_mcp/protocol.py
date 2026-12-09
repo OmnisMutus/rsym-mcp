@@ -21,7 +21,7 @@ from .types import (
 )
 
 SERVER_NAME = "rsym-mcp"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.3.1"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
 _GROUP_BY = ("tool", "project", "client", "day")
