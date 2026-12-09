@@ -483,19 +483,26 @@ export class RsymEngine {
     const autoExpandThreshold = request.autoExpandIfUnderTokens ?? 0;
 
     const allStores = this.getActiveStores();
-    const allCanonical = allStores.flatMap((s) => s.listCanonical());
-    const canonicalById = new Map(allCanonical.map((c) => [c.id, c]));
 
     const ranked = allStores
-      .flatMap((s) => s.searchSymbolic(query, 24))
+      .flatMap((store) => store.searchSymbolic(query, 24).map((item) => ({ ...item, store })))
       .sort((a, b) => b.score - a.score);
 
-    // Deduplicate by symbolId across primary + volatile stores
+    // Load canonical records only for ranked candidates (never the whole corpus),
+    // from the store that holds the card.
+    const canonicalById = new Map<string, CanonicalRecord>();
     const seen = new Set<string>();
     const scored = ranked.filter((item) => {
+      // Deduplicate by symbolId across primary + volatile stores
       if (seen.has(item.symbolic.symbolId)) return false;
       seen.add(item.symbolic.symbolId);
-      return canonicalById.has(item.symbolic.canonicalId);
+      const canId = item.symbolic.canonicalId;
+      if (!canonicalById.has(canId)) {
+        const can = item.store.getCanonicalById(canId);
+        if (!can) return false; // orphan card: skip, as before
+        canonicalById.set(canId, can);
+      }
+      return true;
     });
 
     const selectedBlocks: string[] = [];
@@ -520,14 +527,13 @@ export class RsymEngine {
           ? 'STALE_DRIFT detected — canonical record modified; call rsym_expand for authoritative text.'
           : null;
 
-      // Two-hop mitigation: if this is the top-1 single match and canonical text fits under threshold
-      const canTokens = estimateBpeTokens(can.canonicalText).tokens;
+      // Two-hop mitigation: if this is the top-1 single match and canonical text fits under threshold.
+      // Tokenize the full canonical text only when auto-expansion is actually possible.
+      const autoExpandEligible =
+        autoExpandThreshold > 0 && scored.length === 1 && compressionStyle === 'structured';
+      const canTokens = autoExpandEligible ? estimateBpeTokens(can.canonicalText).tokens : Infinity;
       const shouldAutoExpand =
-        autoExpandThreshold > 0 &&
-        scored.length === 1 &&
-        compressionStyle === 'structured' &&
-        canTokens <= autoExpandThreshold &&
-        canTokens + 40 <= maxTokens;
+        autoExpandEligible && canTokens <= autoExpandThreshold && canTokens + 40 <= maxTokens;
 
       const block = shouldAutoExpand
         ? [
@@ -613,7 +619,7 @@ export class RsymEngine {
     return {
       query,
       matchedCount: symbolRefs.length,
-      totalRecords: allCanonical.length,
+      totalRecords: allStores.reduce((sum, s) => sum + s.countCanonical(), 0),
       symbolRefs,
       contextPayload,
       canonicalTokens,

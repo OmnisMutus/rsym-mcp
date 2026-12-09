@@ -136,6 +136,12 @@ export class SqliteStorageAdapter implements StorageAdapter {
         this.setMeta('schema_version', String(SQLITE_SCHEMA_VERSION));
       }
 
+      // Idempotent and version-independent: completes the set of lower() indexes so the
+      // findSymbolicByRef OR lookup can use SQLite's multi-index OR plan instead of a full scan.
+      this.db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_symbolic_canonical_lower ON symbolic_records(lower(canonical_id));'
+      );
+
       if (this.getMeta('next_seq') === null) {
         this.setMeta('next_seq', '0');
       }
@@ -315,6 +321,10 @@ export class SqliteStorageAdapter implements StorageAdapter {
       Record<string, string>
     >;
     return rows.map((r) => this.rowToCanonical(r));
+  }
+
+  countCanonical(): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM canonical_records').get() as { n: number }).n);
   }
 
   listSymbolic(): SymbolicRecord[] {

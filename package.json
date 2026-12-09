@@ -24,6 +24,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",
     "bench": "tsx benchmarks/run-bench.ts",
+    "bench:scale": "tsx benchmarks/scale-bench.ts",
     "demo": "tsx demo/run-demo.ts",
     "start": "node dist/server/cli.js"
   },
