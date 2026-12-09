@@ -38,7 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--db",
         default=os.environ.get("RSYM_DB_PATH", str(Path.home() / ".rsym" / "memory.db")),
-        help="Path to SQLite database file when --storage sqlite.",
+        help="SQLite memory file when --storage sqlite; rsym-ingest and rsym-reminder use the same "
+        "default (default: $RSYM_DB_PATH or ~/.rsym/memory.db).",
     )
     parser.add_argument(
         "--extractor",

@@ -1,226 +1,146 @@
 # rsym-mcp
 
-**A model-independent progressive-disclosure memory layer for MCP-compatible LLMs.**
+**Less context rereading for coding agents — with source-backed memory and visible staleness.**
 
-> **Status:** the Python package in [`rsym-mcp/`](./rsym-mcp/) is the reference implementation. The TypeScript server at the repo root is legacy and has a reduced scope: it lacks the broader secret-scrub patterns added in Python 0.3.0, source freshness tracking, the usage log and the reminder. Its constraint matching and context baseline follow the Python behaviour.
+`rsym-mcp` is an MCP memory server for agents that keep coming back to the same codebase. It reads your files once and keeps two layers:
 
-`rsym-mcp` separates authoritative canonical records from compact symbolic context. It provides on-demand canonical recovery, SHA-256 drift detection, constraint-preserving retrieval, PII scrubbing, and durable or volatile-RAM storage.
+- **Compact cards** your agent reads first. Each card summarizes one file (or one section of a long file) and keeps every constraint line (`CONSTRAINT:`, `Never …`, `Do not …`) **verbatim**.
+- **The original text**, recoverable on demand with a live **SHA-256** check, so the agent can always get back to the exact source.
 
-## Capabilities
+When a file changes after it was ingested, its card is flagged as **stale** instead of silently serving outdated notes.
 
-- Canonical and symbolic memory separation
-- Progressive context retrieval
-- Verbatim canonical expansion
-- Canonical updates without silent symbolic overwrite
-- Explicit symbolic re-indexing
-- SHA-256 drift detection
-- PII scrubbing
-- SQLite WAL and FTS5 durable storage
-- In-memory volatile storage
-- Stdio MCP transport
-- Loopback-only Streamable HTTP transport
-- Bearer authentication and request body limits
-- SQLite integrity and FTS5 recovery checks
-- Reproducible benchmark and 20-turn demonstration
+The product is the Python package in [`rsym-mcp/`](./rsym-mcp/): pure standard library, Python 3.10+, no required dependencies. (The TypeScript server at the repo root is [legacy](#legacy-typescript-server).)
 
-## MCP Tools
+## Quick start with Claude Code
 
-| Tool | Purpose |
-|---|---|
-| `rsym_context` | Retrieve compact symbolic context within a token budget |
-| `rsym_expand` | Recover the authoritative canonical record |
-| `rsym_store` | Store canonical text and derive a symbolic card |
-| `rsym_update_canonical` | Update canonical text while marking the symbolic card stale |
-| `rsym_reindex` | Re-derive and verify the symbolic card |
-
-## Requirements
-
-- Node.js 22.5 or later
-- SQLite support through Node's built-in `node:sqlite`
-
-No native C++ build is required.
-
-## Installation
+### 1. Install
 
 ```bash
-git clone https://github.com/OmnisMutus/rsym-mcp.git
-cd rsym-mcp
-npm install
-npm run build
-npm test
+pip install "rsym-mcp @ git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp"
 ```
 
-## Claude Desktop or Cursor
+This puts `rsym-mcp` (the server), `rsym-ingest` and `rsym-reminder` on your PATH. It isn't on PyPI yet; once it is, this becomes `pip install rsym-mcp`.
 
-Add `rsym-mcp` as a stdio MCP server:
+### 2. Connect it to Claude Code
+
+```bash
+claude mcp add -s user rsym -- rsym-mcp
+```
+
+Or, with no install step at all, let `uvx` fetch and run it:
+
+```bash
+claude mcp add -s user rsym -- uvx --from "git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp" rsym-mcp
+```
+
+Memory lives in one local SQLite file, `~/.rsym/memory.db`. The server, `rsym-ingest` and `rsym-reminder` all use it by default; set `RSYM_DB_PATH` (or pass `--db`) to put it elsewhere.
+
+### 3. Ingest your repository
+
+```bash
+rsym-ingest path/to/your-repo --project myrepo
+```
+
+```text
+Ingested path/to/your-repo as project MYREPO (evidence=source)
+  files: 6 read, 0 skipped
+  records: 6 new, 0 updated, 0 unchanged, 0 failed
+  tokens: ~2,598 raw text vs ~1,109 in cards
+  redacted (secrets, emails, phones): 5 in files: docs/INCIDENTS.md, docs/MEETING_NOTES.md
+```
+
+(That output is from the bundled [`demo/sample_repo`](./rsym-mcp/demo/sample_repo).) It skips `.git`, `node_modules`, `dist`/`build`, virtualenvs, lockfiles and binary files. Re-run it whenever you like: unchanged files are skipped, changed ones are updated, and `--prune` drops records for files you deleted. Your agent can also ingest by itself with the `rsym_ingest` tool.
+
+### 4. Use it
+
+In a Claude Code session, ask for the brief before diving into files:
+
+> Use `rsym_index` for myrepo, then answer from the cards. Expand only what you need.
+
+The agent reads the brief (one card per file), searches with `rsym_context`, and pulls exact source with `rsym_expand` only for the records it needs.
+
+### 5. Optional: remind the agent every session
+
+Agents forget to check memory. `rsym-reminder` prints a short (under ~250 tokens) note of what memory holds and which files changed since ingest. It is read-only and always exits 0. Add it yourself in `~/.claude/settings.json` (nothing in this package edits your settings):
 
 ```json
 {
-  "mcpServers": {
-    "rsym": {
-      "command": "node",
-      "args": [
-        "/ABSOLUTE/PATH/TO/rsym-mcp/dist/server/cli.js",
-        "--storage",
-        "sqlite",
-        "--db",
-        "/ABSOLUTE/PATH/TO/.rsym/memory.db"
-      ]
-    }
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "rsym-reminder" }] }
+    ]
   }
 }
 ```
 
-Run strictly in-memory:
+### Other MCP clients (Claude Desktop, Cursor, Windsurf)
+
+```json
+{
+  "mcpServers": {
+    "rsym": { "command": "rsym-mcp" }
+  }
+}
+```
+
+If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-m", "rsym_mcp"]` with the Python you installed it into.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `rsym_ingest` | Read a file or folder into memory (one record per file; long files split at headings). Re-runs skip unchanged files. |
+| `rsym_index` | The brief for a project or file: every record's card. A `STALE`/`MISSING` line means the source changed or vanished since ingest. |
+| `rsym_context` | Search memory and return compact cards within a token budget. |
+| `rsym_expand` | Recover the exact original text of one record, with live SHA-256 verification. Warns first if the source file changed. |
+| `rsym_projects` | List projects with record, file, stale and missing counts. |
+| `rsym_store` | Store a note or decision directly (not from a file). |
+| `rsym_update_canonical` | Change a record's text; its card is marked `STALE_DRIFT` instead of being silently rewritten. |
+| `rsym_reindex` | Re-derive and re-verify a card from its current text, clearing `STALE_DRIFT`. |
+| `rsym_usage` | Tokens served vs. raw-equivalent tokens, from the local usage log. |
+
+## What it stores, and what it doesn't
+
+- **Everything stays local.** Records go into one SQLite file on your machine (WAL + FTS5). Nothing is sent anywhere.
+- **Secrets and PII are scrubbed by pattern before storage:** private keys, common API token formats (GitHub, Slack, AWS, Google, JWTs, `sk-…` keys, Bearer tokens), `key=value` secrets, emails, US-format phone numbers and SSNs — in text, titles, metadata and constraints. **This is regex-based and not a privacy guarantee.** Anything that doesn't match a pattern is stored as-is, so don't point it at data you couldn't otherwise keep locally, and don't treat it as a data-loss-prevention control.
+- **Sensitive tiers stay in RAM.** Records tagged `biometric`, `keystroke`, `pointer` or `ephemeral` (or stored with `tier: volatile`) never touch disk.
+- **The usage log records counts, not content:** tokens served vs. raw for each read call, with no query text, content or paths. Turn it off with `RSYM_USAGE_LOG=0`.
+- **The optional HTTP server** (`rsym-mcp --transport http`) binds to `127.0.0.1`, supports Bearer auth via `RSYM_HTTP_TOKEN` (timing-safe comparison), caps request bodies at 1 MiB, and sends CORS headers only for allowlisted origins. It reads and writes the same memory file as the stdio server, so set a token before exposing it beyond your machine.
+
+## When not to use it
+
+It isn't always a win. From the package's own measurements ([details](./rsym-mcp/README.md)):
+
+- **Tiny corpora (≲ 1,000 tokens):** card overhead approaches the raw text; just give the agent the files.
+- **Static, read-only Q&A on one document with prompt caching:** cached full context can beat it on cost.
+- **Tight line-by-line editing loops,** where the agent needs exact text every turn: expanding every time adds round-trips that full context doesn't.
+
+## More
+
+- **Python library, HTTP transport, benchmarks and the 20-turn demo:** [`rsym-mcp/README.md`](./rsym-mcp/README.md)
+- **Protocol specification:** [`rsym-mcp/SPEC.md`](./rsym-mcp/SPEC.md)
+- **Run the checks from source:**
+
+  ```bash
+  git clone https://github.com/OmnisMutus/rsym-mcp.git
+  cd rsym-mcp/rsym-mcp
+  pip install -e .
+  python -m unittest discover -s tests
+  ```
+
+## Legacy TypeScript server
+
+The TypeScript server at the repo root (`src/`, Node.js 22.5+) implements the five original tools (`rsym_context`, `rsym_expand`, `rsym_store`, `rsym_update_canonical`, `rsym_reindex`). It lacks `rsym_ingest`/`rsym_index`, source freshness tracking, the usage log, the reminder and the broader secret-scrub patterns. New users should use the Python package.
 
 ```bash
-node dist/server/cli.js --storage ram
+npm install && npm run build && npm test
+node dist/server/cli.js --storage sqlite --db /absolute/path/to/memory.db
 ```
 
-Enable optional local Ollama extraction:
-
-```bash
-RSYM_EXTRACTOR_MODEL=qwen2.5:7b \
-RSYM_OLLAMA_HOST=http://127.0.0.1:11434 \
-node dist/server/cli.js --extractor ollama
-```
-
-## Streamable HTTP
-
-The HTTP server binds to `127.0.0.1` by default:
-
-```bash
-npm run start:http
-```
-
-It exposes:
-
-- `POST /mcp` — JSON-RPC MCP transport
-- `GET /health` — server and storage integrity status
-
-For bearer authentication:
-
-```bash
-RSYM_HTTP_TOKEN='replace-with-a-long-random-secret' \
-npm run start:http
-```
-
-Send authenticated requests with:
-
-```text
-Authorization: Bearer replace-with-a-long-random-secret
-```
-
-The default request-size limit is 1 MiB.
-
-## Storage Tiers
-
-### Durable
-
-SQLite records use:
-
-- WAL journaling
-- FTS5 full-text search
-- Canonical/symbolic foreign-key linkage
-- Schema migration
-- Integrity checking
-- FTS5 rebuild recovery
-
-### Volatile
-
-Sensitive or ephemeral records may be routed to RAM-only storage.
-
-By default, these domains are automatically classified as volatile:
-
-- `biometric`
-- `keystroke`
-- `pointer`
-- `ephemeral`
-
-Sensitive records must not be placed in SQLite storage.
-
-## PII Handling
-
-Before storage, `rsym-mcp` scrubs configured PII patterns from:
-
-- Canonical text
-- Titles
-- Metadata
-- Observations
-- Constraints
-- Open tasks
-
-PII scrubbing is pattern-based and should not be treated as a substitute for a formal privacy system or organizational data-loss-prevention controls.
-
-## Canonical Drift and Re-indexing
-
-A canonical record can be updated without rewriting its symbolic card:
-
-```text
-rsym_update_canonical
-  -> updates canonical text
-  -> computes a new SHA-256 digest
-  -> marks the symbolic card STALE_DRIFT
-```
-
-The symbolic card remains stale until explicitly re-indexed:
-
-```text
-rsym_reindex
-  -> re-derives observations and constraints
-  -> updates verifiedCanonicalSha256
-  -> validates the symbolic card
-  -> clears STALE_DRIFT
-```
-
-## Verification and Evaluation
-
-Run tests:
-
-```bash
-npm test
-```
-
-Run the four-corpus benchmark:
-
-```bash
-npm run bench
-```
-
-Run the reproducible 20-turn demo:
-
-```bash
-npm run demo
-```
-
-Export benchmark or demo audit data:
-
-```bash
-npx tsx benchmarks/run-bench.ts --out /tmp/rsym-bench-audit.json
-npx tsx demo/run-demo.ts --out /tmp/rsym-demo-audit.json
-```
-
-## Project Structure
-
-```text
-src/
-  core/       Engine, DSL, extraction, hashing, and types
-  server/     MCP stdio and HTTP servers
-  storage/    SQLite and volatile-RAM adapters
-benchmarks/   Reproducible evaluation corpora
-demo/         20-turn sample-repository demonstration
-tests/        Engine, hardening, HTTP, and lifecycle tests
-SPEC.md       Protocol specification
-```
-
-## Protocol Specification
-
-See [`SPEC.md`](./SPEC.md) for the storage contract, symbolic-card format, tool interfaces, and invariant requirements.
+Its spec is [`SPEC.md`](./SPEC.md) at the repo root.
 
 ## License
 
 MIT — see [`LICENSE`](./LICENSE).
 
 AETHER-ENGINEERS have an additional permission to use the Software without the notice requirement — see [`LICENSE-EXCEPTION`](./LICENSE-EXCEPTION).
-```
-

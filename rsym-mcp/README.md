@@ -1,4 +1,4 @@
-# rsym-mcp (v0.2 — Pure Python)
+# rsym-mcp (Pure Python)
 
 **Hash-verified, progressive-disclosure MCP memory server & Python library for long-context agents.**
 
@@ -15,10 +15,14 @@
 ## Quick Start
 
 ```bash
+pip install "rsym-mcp @ git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp"
+# From a clone of this folder instead:
 pip install -e .
 # Optional: exact OpenAI o200k_base BPE counts instead of built-in heuristic
 pip install -e ".[tiktoken]"
 ```
+
+For the shortest path to using it with Claude Code (install, connect, ingest a repo), see the [quick start in the repository README](https://github.com/OmnisMutus/rsym-mcp#quick-start-with-claude-code).
 
 ### 1. Run as an MCP Server (`stdio` — Claude Desktop, Cursor, Windsurf)
 
