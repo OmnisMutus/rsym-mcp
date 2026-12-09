@@ -119,6 +119,7 @@ It isn't always a win. From the package's own measurements ([details](./rsym-mcp
 
 - **Python library, HTTP transport, benchmarks and the 20-turn demo:** [`rsym-mcp/README.md`](./rsym-mcp/README.md)
 - **Protocol specification:** [`rsym-mcp/SPEC.md`](./rsym-mcp/SPEC.md)
+- **Releasing to PyPI:** [`rsym-mcp/RELEASING.md`](./rsym-mcp/RELEASING.md)
 - **Run the checks from source:**
 
   ```bash
