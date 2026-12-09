@@ -11,6 +11,14 @@ import type {
 export const SQLITE_SCHEMA_VERSION = 2;
 
 /**
+ * rsym_meta key, set to '1' once every symbolic_fts row sits at the rowid of its symbolic_records
+ * row. Shared with the Python port (rsym_mcp.storage_sqlite.FTS_ROWID_KEYED_META): both ports
+ * realign on open when it is missing and keep rows aligned on every write, so one database file
+ * can move between them. It is separate from schema_version, which the two ports number differently.
+ */
+export const FTS_ROWID_KEYED_META = 'fts_rowid_keyed';
+
+/**
  * Durable SQLite + FTS5 storage adapter built on Node 22+'s native `node:sqlite`
  * (zero C++ node-gyp compilation required).
  *
@@ -142,6 +150,14 @@ export class SqliteStorageAdapter implements StorageAdapter {
         'CREATE INDEX IF NOT EXISTS idx_symbolic_canonical_lower ON symbolic_records(lower(canonical_id));'
       );
 
+      // One-time realignment. Older layouts let FTS5 pick its own rowids, so removing a card's row
+      // scanned the whole table (symbol_id is UNINDEXED). Rebuilding with the symbolic_records rowids
+      // turns that delete into a rowid lookup.
+      if (this.getMeta(FTS_ROWID_KEYED_META) !== '1') {
+        this.rebuildFtsRows();
+        this.setMeta(FTS_ROWID_KEYED_META, '1');
+      }
+
       if (this.getMeta('next_seq') === null) {
         this.setMeta('next_seq', '0');
       }
@@ -217,6 +233,10 @@ export class SqliteStorageAdapter implements StorageAdapter {
           canonical.sha256
         );
 
+      const prior = this.db
+        .prepare('SELECT rowid FROM symbolic_records WHERE symbol_id = ?')
+        .get(symbolic.symbolId) as { rowid: number | bigint } | undefined;
+
       this.db
         .prepare(
           `INSERT INTO symbolic_records (
@@ -254,21 +274,93 @@ export class SqliteStorageAdapter implements StorageAdapter {
           symbolic.derivedBy
         );
 
-      this.db.prepare('DELETE FROM symbolic_fts WHERE symbol_id = ?').run(symbolic.symbolId);
+      // ON CONFLICT DO UPDATE keeps an existing row's rowid, so the card's FTS row is found by it.
+      let rowid: number | bigint;
+      if (prior) {
+        rowid = prior.rowid;
+        this.deleteFtsRow(rowid, symbolic.symbolId);
+      } else {
+        rowid = (
+          this.db.prepare('SELECT rowid FROM symbolic_records WHERE symbol_id = ?').get(symbolic.symbolId) as {
+            rowid: number | bigint;
+          }
+        ).rowid;
+      }
+      this.insertFtsRow(rowid, [
+        symbolic.symbolId,
+        symbolic.project,
+        symbolic.sourceId,
+        canonical.title,
+        symbolic.renderedBlock,
+        symbolic.indexTerms.join(' '),
+      ]);
+    });
+  }
+
+  /**
+   * Removes a card's FTS row by its symbolic_records rowid. Falls back to the symbol_id scan only
+   * when the row is not where expected: a build from before the realignment that writes to this
+   * database afterwards lets FTS5 pick the rowid.
+   */
+  private deleteFtsRow(rowid: number | bigint, symbolId: string): void {
+    const res = this.db
+      .prepare('DELETE FROM symbolic_fts WHERE rowid = ? AND symbol_id = ?')
+      .run(rowid, symbolId);
+    if (Number(res.changes) === 0) {
+      this.db.prepare('DELETE FROM symbolic_fts WHERE symbol_id = ?').run(symbolId);
+    }
+  }
+
+  /**
+   * Inserts a card's FTS row at its symbolic_records rowid. If another card's row already holds
+   * that rowid (written by an older build), lets FTS5 pick one; deleteFtsRow still finds it.
+   */
+  private insertFtsRow(rowid: number | bigint, cols: [string, string, string, string, string, string]): void {
+    const taken = this.db.prepare('SELECT 1 AS x FROM symbolic_fts WHERE rowid = ?').get(rowid);
+    if (taken) {
       this.db
         .prepare(
           `INSERT INTO symbolic_fts (symbol_id, project, source_id, title, rendered_block, index_terms)
            VALUES (?, ?, ?, ?, ?, ?)`
         )
-        .run(
-          symbolic.symbolId,
-          symbolic.project,
-          symbolic.sourceId,
-          canonical.title,
-          symbolic.renderedBlock,
-          symbolic.indexTerms.join(' ')
-        );
-    });
+        .run(...cols);
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO symbolic_fts (rowid, symbol_id, project, source_id, title, rendered_block, index_terms)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(rowid, ...cols);
+    }
+  }
+
+  /** Clears symbolic_fts and re-inserts every card at its symbolic_records rowid. Caller holds the transaction. */
+  private rebuildFtsRows(): number {
+    this.db.exec('DELETE FROM symbolic_fts;');
+    const rows = this.db
+      .prepare(
+        `SELECT s.rowid AS rid, s.symbol_id, s.project, s.source_id, c.title, s.rendered_block, s.index_terms_json
+         FROM symbolic_records s
+         JOIN canonical_records c ON c.id = s.canonical_id`
+      )
+      .all() as Array<{
+      rid: number | bigint;
+      symbol_id: string;
+      project: string;
+      source_id: string;
+      title: string;
+      rendered_block: string;
+      index_terms_json: string;
+    }>;
+    const insert = this.db.prepare(
+      `INSERT INTO symbolic_fts (rowid, symbol_id, project, source_id, title, rendered_block, index_terms)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of rows) {
+      const terms = JSON.parse(r.index_terms_json) as string[];
+      insert.run(r.rid, r.symbol_id, r.project, r.source_id, r.title, r.rendered_block, terms.join(' '));
+    }
+    return rows.length;
   }
 
   /** Atomically update canonical text/digest WITHOUT touching the symbolic card (marks STALE_DRIFT). */
@@ -307,10 +399,10 @@ export class SqliteStorageAdapter implements StorageAdapter {
 
   private deleteCanonicalRows(canonicalId: string): boolean {
     const syms = this.db
-      .prepare('SELECT symbol_id FROM symbolic_records WHERE canonical_id = ?')
-      .all(canonicalId) as Array<{ symbol_id: string }>;
+      .prepare('SELECT rowid, symbol_id FROM symbolic_records WHERE canonical_id = ?')
+      .all(canonicalId) as Array<{ rowid: number | bigint; symbol_id: string }>;
     for (const s of syms) {
-      this.db.prepare('DELETE FROM symbolic_fts WHERE symbol_id = ?').run(s.symbol_id);
+      this.deleteFtsRow(s.rowid, s.symbol_id);
     }
     const res = this.db.prepare('DELETE FROM canonical_records WHERE id = ?').run(canonicalId);
     return Number(res.changes) > 0;
@@ -449,26 +541,15 @@ export class SqliteStorageAdapter implements StorageAdapter {
     };
   }
 
-  /** Atomically rebuilds the FTS5 index from authoritative symbolic + canonical rows. Returns rows indexed. */
+  /**
+   * Atomically rebuilds the FTS5 index from authoritative symbolic + canonical rows, keyed by
+   * symbolic_records rowid (which also realigns rows an older build wrote). Returns rows indexed.
+   */
   recoverFtsIndex(): number {
     return this.runInTx(() => {
-      this.db.exec('DELETE FROM symbolic_fts;');
-      const rows = this.db
-        .prepare(
-          `SELECT s.symbol_id, s.project, s.source_id, c.title, s.rendered_block, s.index_terms_json
-           FROM symbolic_records s
-           JOIN canonical_records c ON c.id = s.canonical_id`
-        )
-        .all() as Array<Record<string, string>>;
-      const insert = this.db.prepare(
-        `INSERT INTO symbolic_fts (symbol_id, project, source_id, title, rendered_block, index_terms)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      );
-      for (const r of rows) {
-        const terms = JSON.parse(r.index_terms_json) as string[];
-        insert.run(r.symbol_id, r.project, r.source_id, r.title, r.rendered_block, terms.join(' '));
-      }
-      return rows.length;
+      const n = this.rebuildFtsRows();
+      this.setMeta(FTS_ROWID_KEYED_META, '1');
+      return n;
     });
   }
 
