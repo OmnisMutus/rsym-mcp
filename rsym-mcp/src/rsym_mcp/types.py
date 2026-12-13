@@ -176,6 +176,7 @@ class RsymContextRequest:
     include_constraints: bool = True
     compression_style: Literal["structured", "opaque"] = "structured"
     auto_expand_if_under_tokens: int = 0
+    project: str | None = None  # search only this project; None searches all of memory
 
 
 @dataclass
@@ -270,7 +271,7 @@ class StorageAdapter(Protocol):
 
     def list_canonical(self) -> list[CanonicalRecord]: ...
 
-    def count_canonical(self) -> int: ...
+    def count_canonical(self, project: str | None = None) -> int: ...
 
     def list_symbolic(self) -> list[SymbolicRecord]: ...
 
@@ -278,7 +279,9 @@ class StorageAdapter(Protocol):
 
     def find_symbolic_by_ref(self, ref_id: str) -> SymbolicRecord | None: ...
 
-    def search_symbolic(self, query: str, limit: int = 24) -> list[tuple[SymbolicRecord, float]]: ...
+    def search_symbolic(
+        self, query: str, limit: int = 24, project: str | None = None
+    ) -> list[tuple[SymbolicRecord, float]]: ...
 
     def check_integrity(self) -> StorageIntegrityReport: ...
 

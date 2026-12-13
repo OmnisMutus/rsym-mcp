@@ -61,8 +61,8 @@ class VolatileRamStorageAdapter:
     def list_canonical(self) -> list[CanonicalRecord]:
         return list(self._canonical.values())
 
-    def count_canonical(self) -> int:
-        return len(self._canonical)
+    def count_canonical(self, project: str | None = None) -> int:
+        return sum(1 for c in self._canonical.values() if project is None or c.project == project)
 
     def list_symbolic(self) -> list[SymbolicRecord]:
         return list(self._symbolic.values())
@@ -81,14 +81,16 @@ class VolatileRamStorageAdapter:
                 return sym
         return None
 
-    def search_symbolic(self, query: str, limit: int = 24) -> list[tuple[SymbolicRecord, float]]:
+    def search_symbolic(
+        self, query: str, limit: int = 24, project: str | None = None
+    ) -> list[tuple[SymbolicRecord, float]]:
         query_terms = tokenize_index_terms(query)
         lower_query = query.lower()
         results: list[tuple[SymbolicRecord, float]] = []
 
         for sym in self._symbolic.values():
             can = self._canonical.get(sym.canonical_id)
-            if not can:
+            if not can or (project is not None and sym.project != project):
                 continue
             score = 0.0
             if not query_terms:

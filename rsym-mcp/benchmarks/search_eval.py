@@ -61,8 +61,9 @@ class QuestionResult:
     expected: list[str]
     file_rank: int | None  # 1-based rank of the first result from an expected file
     record_rank: int | None  # ... of the first exact expected record
-    project_file_rank: int | None  # file_rank if results were limited to the question's project
+    project_file_rank: int | None  # file_rank when the search is limited to the question's project
     in_answer: bool  # an expected file is in the rsym_context answer at the default budget
+    in_project_answer: bool  # ... when rsym_context is given the question's project
     top: str  # source_id ranked first
 
 
@@ -77,6 +78,7 @@ class Summary:
     in_answer: float
     project_file_hit1: float
     project_file_hit10: float
+    in_project_answer: float
 
 
 @dataclass
@@ -142,6 +144,7 @@ def _summary(rows: list[QuestionResult]) -> Summary:
         in_answer=pct(sum(r.in_answer for r in rows)),
         project_file_hit1=pct(within(scoped, 1)),
         project_file_hit10=pct(within(scoped, 10)),
+        in_project_answer=pct(sum(r.in_project_answer for r in rows)),
     )
 
 
@@ -161,13 +164,16 @@ def evaluate(storage: SqliteStorageAdapter, questions: list[Question]) -> Search
     for q in questions:
         hits = storage.search_symbolic(q.query, max(1, len(known)))
         ids = [sym.source_id.lower() for sym, _score in hits]
-        scoped = [sym.source_id.lower() for sym, _score in hits if not q.project or sym.project == q.project]
+        in_project = storage.search_symbolic(q.query, max(1, len(known)), project=q.project or None)
+        scoped = [sym.source_id.lower() for sym, _score in in_project]
         exact = {e.lower() for e in q.expected}
         files = {file_of(e) for e in q.expected}
 
         started = time.perf_counter()
         answer = engine.context(RsymContextRequest(query=q.query))
         latency.append((time.perf_counter() - started) * 1000)
+
+        project_answer = engine.context(RsymContextRequest(query=q.query, project=q.project or None))
 
         file_rank = _rank([file_of(i) for i in ids], files)
         results.append(
@@ -181,6 +187,7 @@ def evaluate(storage: SqliteStorageAdapter, questions: list[Question]) -> Search
                 record_rank=_rank([i if i in exact else file_of(i) for i in ids], exact),
                 project_file_rank=_rank([file_of(i) for i in scoped], files),
                 in_answer=any(file_of(r.source_id) in files for r in answer.symbol_refs),
+                in_project_answer=any(file_of(r.source_id) in files for r in project_answer.symbol_refs),
                 top=hits[0][0].source_id if hits else "",
             )
         )
@@ -233,13 +240,13 @@ def format_report(report: SearchEvalReport, *, misses: bool = False, before: dic
         f"Search evaluation: {report.overall.questions} questions, {report.records} records, "
         f"rsym_context median {report.context_median_ms} ms / p95 {report.context_p95_ms} ms",
         "",
-        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st if project-limited | top 10 if project-limited |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st with project set | top 10 with project | In answer with project |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, s in [("all", report.overall), *report.by_kind.items()]:
         lines.append(
             f"| {label} | {s.questions} | {s.file_hit1}% | {s.file_hit3}% | {s.file_hit10}% | {s.file_mrr} | "
-            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% |"
+            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% | {s.in_project_answer}% |"
         )
     if before is not None:
         old, new = before["overall"], asdict(report.overall)
@@ -256,7 +263,7 @@ def format_report(report: SearchEvalReport, *, misses: bool = False, before: dic
             if r.file_rank != 1:
                 lines.append(
                     f"  [{r.kind}] {r.query!r}: rank {r.file_rank or 'none'} "
-                    f"(project-limited {r.project_file_rank or 'none'}); wanted {r.expected[0]}, got {r.top or 'nothing'}"
+                    f"(with project {r.project_file_rank or 'none'}); wanted {r.expected[0]}, got {r.top or 'nothing'}"
                 )
     return "\n".join(lines)
 

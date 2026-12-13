@@ -34,6 +34,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1},
+                "project": {
+                    "type": "string",
+                    "description": "Search only this project (names from rsym_projects). Set it when the question is about one project; leave it out to search all of memory.",
+                },
                 "max_tokens": {"type": "integer", "minimum": 60, "maximum": 4000, "default": 400},
                 "include_constraints": {"type": "boolean", "default": True},
                 "auto_expand_if_under_tokens": {"type": "integer", "minimum": 0, "maximum": 2000, "default": 0},
@@ -346,9 +350,11 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         query = args.get("query", "")
         if not isinstance(query, str) or not query.strip():
             return {"isError": True, "content": [{"type": "text", "text": "rsym_context requires a non-empty query string."}]}
+        project = str(args["project"]) if args.get("project") else None
         res = engine.context(
             RsymContextRequest(
                 query=query,
+                project=project,
                 max_tokens=int(args.get("max_tokens", 400)),
                 include_constraints=bool(args.get("include_constraints", True)),
                 auto_expand_if_under_tokens=int(args.get("auto_expand_if_under_tokens", 0)),
@@ -385,7 +391,7 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
             exp = engine.expand(r.symbol_id)
             if exp.ok and exp.canonical is not None:
                 raw += estimate_bpe_tokens(exp.canonical.canonical_text).tokens
-        usage.update(raw=raw, records=res.matched_count)
+        usage.update(project=project, raw=raw, records=res.matched_count)
         return {
             "content": [{"type": "text", "text": f"{res.context_payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]
         }
