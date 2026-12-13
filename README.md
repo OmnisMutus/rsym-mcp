@@ -4,7 +4,7 @@
 
 `rsym-mcp` is an MCP memory server for agents that keep coming back to the same codebase. It reads your files once and keeps two layers:
 
-- **Compact cards** your agent reads first. Each card summarizes one file (or one section of a long file) and keeps every constraint line (`CONSTRAINT:`, `Never …`, `Do not …`) **verbatim**.
+- **Compact cards** your agent reads first. Each card summarizes one file (or one section of a long file) and keeps constraints **verbatim**: every line labelled `CONSTRAINT:`, plus rules it infers (`Never …`, `Do not …`). If a file has more inferred rules than fit, the card says how many were left out.
 - **The original text**, recoverable on demand with a live **SHA-256** check, so the agent can always get back to the exact source.
 
 When a file changes after it was ingested, its card is flagged as **stale** instead of silently serving outdated notes.

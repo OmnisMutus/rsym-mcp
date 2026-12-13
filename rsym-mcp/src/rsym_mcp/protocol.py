@@ -9,7 +9,7 @@ from typing import Any
 
 from .brief import build_brief, render_brief
 from .dsl import estimate_bpe_tokens
-from .engine import RsymEngine
+from .engine import RsymEngine, card_omitted_constraints
 from .freshness import MISSING, STALE, UNTRACKED, card_freshness, file_freshness, record_file_key, record_freshness, scoped_freshness
 from .types import (
     EVIDENCE_CLASSES,
@@ -224,6 +224,7 @@ def _index_cards(engine: RsymEngine, project: str | None, source_prefix: str | N
             "freshness": card_freshness(lookup, can),
             "observations": list(sym.observations),
             "constraints": list(sym.constraints),
+            "constraintsOmitted": card_omitted_constraints(sym, can),
             "rawTokens": len(can.canonical_text) // 4,
         }
         for can, sym, validation in rows
@@ -362,6 +363,7 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
             "canonicalTokens": res.canonical_tokens.tokens,
             "reductionPct": res.reduction_pct,
             "constraintRetentionPct": res.constraint_retention_pct,
+            "constraintsOmitted": res.constraints_omitted,
             "staleDriftCount": res.stale_drift_count,
             "autoExpandedCount": res.auto_expanded_count,
             "symbolRefs": [

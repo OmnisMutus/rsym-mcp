@@ -14,6 +14,16 @@ from .types import ExtractedSummary, RsymStoreInput
 # Store inputs with this domain are treated as source code: line-based extraction, no rejoining.
 CODE_DOMAIN = "code"
 
+# Bump when card content changes: rsym_ingest rewrites cards whose derived_by differs.
+EXTRACTOR_VERSION = "deterministic-v4"
+# Inferred constraints fill a card up to these totals. Labelled (`CONSTRAINT:`) and caller-supplied
+# ones are never dropped, and whatever is left out is counted on the card (CONSTRAINTS_OMITTED).
+MAX_DERIVED_CONSTRAINTS = 6
+MAX_CARD_CONSTRAINTS = 8
+MAX_CODE_CONSTRAINT_CHARS = 280
+# Longer code lines are data (minified files, one-line JSON), not rules, so they are not counted.
+MAX_COUNTED_CODE_LINE_CHARS = 1000
+
 _EXPLICIT_CONSTRAINT_PREFIX = re.compile(
     r"^(?:[A-Z][A-Z0-9_-]*\s+){0,2}(?:CONSTRAINT|INVARIANT|EPISTEMIC BOUNDARY|BOUNDARY|WARNING|CAVEAT|SAFETY RULE|POLICY)\s*:\s*(.+)$",
     re.IGNORECASE,
@@ -34,10 +44,12 @@ _SIGNAL_LINE_REGEX = re.compile(
 )
 
 
-def _dedupe_verbatim(items: list[str], max_items: int) -> list[str]:
+def _dedupe_verbatim(items: list[str], max_items: int | None = None) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for raw in items:
+        if max_items is not None and len(out) >= max_items:
+            break
         clean = re.sub(r"\s+", " ", raw).strip()
         if len(clean) < 8:
             continue
@@ -46,8 +58,6 @@ def _dedupe_verbatim(items: list[str], max_items: int) -> list[str]:
             continue
         seen.add(key)
         out.append(clean)
-        if len(out) >= max_items:
-            break
     return out
 
 
@@ -55,17 +65,11 @@ def _is_constraint(text: str) -> bool:
     return bool(_STRONG_CONSTRAINT_REGEX.search(text)) and not _QUANTUM_NOT_GATE_REGEX.search(text)
 
 
-def extract_constraints_from_canonical(
-    cleaned_canonical_text: str, max_items: int = 6, *, prose: bool = True
-) -> list[str]:
-    """Deterministically extract constraints from PII-scrubbed canonical text.
-
-    Explicit `CONSTRAINT:` / `INVARIANT:` lines are always taken line by line. Inferred
-    constraints ("never", "must not", ...) come from whole statements in prose (wrapped
-    lines rejoined, lead-ins carrying their list), or from single lines in code.
-    """
+def _constraint_candidates(cleaned_canonical_text: str, prose: bool) -> tuple[list[str], list[str], list[str]]:
+    """Return every (labelled, inferred, too-long inferred) constraint in the text, uncapped."""
     explicit: list[str] = []
     inferred: list[str] = []
+    too_long: list[str] = []
 
     for raw_line in cleaned_canonical_text.splitlines():
         stripped = raw_line.strip()
@@ -76,17 +80,46 @@ def extract_constraints_from_canonical(
         if m and len(m.group(1).strip()) >= 8:
             explicit.append(m.group(1).strip())
             continue
-        if not prose and len(clean_bullet) <= 280 and _is_constraint(clean_bullet):
-            inferred.append(clean_bullet)
+        if not prose and _is_constraint(clean_bullet):
+            if len(clean_bullet) <= MAX_CODE_CONSTRAINT_CHARS:
+                inferred.append(clean_bullet)
+            elif len(clean_bullet) <= MAX_COUNTED_CODE_LINE_CHARS:
+                too_long.append(clean_bullet)
 
     if prose:
         for st in statements(cleaned_canonical_text):
             if _EXPLICIT_CONSTRAINT_PREFIX.match(st.text):
                 continue
-            if len(st.text) <= MAX_CANDIDATE_CHARS and _is_constraint(st.text):
-                inferred.append(st.text)
+            if _is_constraint(st.text):
+                (inferred if len(st.text) <= MAX_CANDIDATE_CHARS else too_long).append(st.text)
 
-    return _dedupe_verbatim(explicit + inferred, max_items)
+    return explicit, inferred, too_long
+
+
+def extract_constraints_from_canonical(
+    cleaned_canonical_text: str, max_items: int = MAX_DERIVED_CONSTRAINTS, *, prose: bool = True
+) -> list[str]:
+    """Deterministically extract constraints from PII-scrubbed canonical text.
+
+    Explicit `CONSTRAINT:` / `INVARIANT:` lines are taken line by line and always kept, however
+    many there are. Inferred constraints ("never", "must not", ...) come from whole statements in
+    prose (wrapped lines rejoined, lead-ins carrying their list), or from single lines in code, and
+    only fill the list up to `max_items`. `count_omitted_constraints` reports what was left out.
+    """
+    explicit, inferred, _too_long = _constraint_candidates(cleaned_canonical_text, prose)
+    labelled = _dedupe_verbatim(explicit)
+    return _dedupe_verbatim(labelled + inferred, max(max_items, len(labelled)))
+
+
+def count_omitted_constraints(cleaned_canonical_text: str, kept: list[str], *, prose: bool = True) -> int:
+    """Count the constraints found in the source text that are not in `kept`."""
+    explicit, inferred, too_long = _constraint_candidates(cleaned_canonical_text, prose)
+    kept_keys = [re.sub(r"\s+", " ", k).strip().lower() for k in kept]
+    return sum(
+        1
+        for found in _dedupe_verbatim(explicit + inferred + too_long)
+        if not any(found.lower() in k for k in kept_keys)
+    )
 
 
 def extract_observations(text: str, exclude: list[str], max_items: int = 3) -> list[str]:
@@ -131,13 +164,15 @@ class DeterministicExtractor:
 
     @property
     def name(self) -> str:
-        return "deterministic-v3"
+        return EXTRACTOR_VERSION
 
     def extract(self, inp: RsymStoreInput, cleaned_canonical_text: str) -> ExtractedSummary:
         prose = (inp.domain or "").lower() != CODE_DOMAIN
         caller_constraints = [scrub_pii(c.strip())[0] for c in (inp.constraints or []) if c.strip()]
+        labelled = extract_constraints_from_canonical(cleaned_canonical_text, max_items=0, prose=prose)
         derived_constraints = extract_constraints_from_canonical(cleaned_canonical_text, prose=prose)
-        constraints = _dedupe_verbatim(caller_constraints + derived_constraints, 8)
+        required = _dedupe_verbatim(caller_constraints + labelled)
+        constraints = _dedupe_verbatim(required + derived_constraints, max(MAX_CARD_CONSTRAINTS, len(required)))
 
         if inp.observations:
             observations = [scrub_pii(o.strip())[0] for o in inp.observations if o.strip()]
@@ -180,7 +215,7 @@ class OllamaExtractor:
 
     @property
     def name(self) -> str:
-        return f"ollama:{self._model}"
+        return f"ollama:{self._model}+{EXTRACTOR_VERSION}"
 
     def extract(self, inp: RsymStoreInput, cleaned_canonical_text: str) -> ExtractedSummary:
         if inp.observations:
@@ -234,7 +269,9 @@ class OllamaExtractor:
             ][:5]
             return ExtractedSummary(
                 observations=obs,
-                constraints=_dedupe_verbatim(baseline.constraints + extra_c, 8),
+                constraints=_dedupe_verbatim(
+                    baseline.constraints + extra_c, max(MAX_CARD_CONSTRAINTS, len(baseline.constraints))
+                ),
                 open_tasks=_dedupe_verbatim(baseline.open_tasks + extra_t, 5),
                 derived_by=self.name,
             )

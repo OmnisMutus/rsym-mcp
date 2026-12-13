@@ -7,8 +7,8 @@ line per record, then truncates with a note on how to narrow the scope.
 
 from __future__ import annotations
 
-from .dsl import estimate_bpe_tokens
-from .engine import RsymEngine
+from .dsl import estimate_bpe_tokens, omitted_constraints_field, stored_omitted_constraints
+from .engine import RsymEngine, card_omitted_constraints
 from .freshness import MISSING, STALE, card_freshness, record_file_key, scoped_freshness
 from .prose import shorten
 
@@ -90,6 +90,11 @@ def render_brief(
     cards = []
     for can, sym, val in rows:
         block = sym.rendered_block
+        omitted = card_omitted_constraints(sym, can)
+        if omitted and not stored_omitted_constraints(sym.header_fields):
+            # Card from an older extractor: it was stored without the notice.
+            field = omitted_constraints_field(omitted)
+            block += f"\n{field['key']}: {field['value']}"
         if val.status != "VERIFIED":
             block = f"STATUS: {val.status}\n{block}"
         cards.append(block)
@@ -110,7 +115,10 @@ def render_brief(
         fresh = card_freshness(lookup, can)
         if fresh in (STALE, MISSING):
             flag += f" [{fresh.upper()}]"
-        extra = f" · {len(sym.constraints)} constraint(s)" if sym.constraints else ""
+        omitted = card_omitted_constraints(sym, can)
+        extra = f" · {len(sym.constraints)} constraint(s)" if sym.constraints or omitted else ""
+        if omitted:
+            extra += f" (+{omitted} omitted)"
         line = f"[{sym.symbol_id}] {shorten(where, 120)}{flag} — {shorten(gist, 110)}{extra}"
         cost = estimate_bpe_tokens(line).tokens
         if used + cost > max_tokens:

@@ -2,7 +2,7 @@
 
 **Hash-verified, progressive-disclosure MCP memory server & Python library for long-context agents.**
 
-`rsym-mcp` separates **authoritative canonical evidence** (stored in SQLite WAL + FTS5 or volatile RAM) from **compact, human-readable symbolic index cards** that preserve every constraint verbatim, carry a live **SHA-256** parity digest, and expand back to full source text only on demand (`rsym_expand`).
+`rsym-mcp` separates **authoritative canonical evidence** (stored in SQLite WAL + FTS5 or volatile RAM) from **compact, human-readable symbolic index cards** that keep constraints verbatim (every labelled one; inferred ones up to a cap, with the rest counted on the card), carry a live **SHA-256** parity digest, and expand back to full source text only on demand (`rsym_expand`).
 
 ## Why Pure Python?
 
@@ -192,9 +192,11 @@ Run against the 6-file Python repository in [`demo/sample_repo/`](./demo/sample_
 | Strategy | Cumulative Input Tokens | Reduction vs Full-Context | Avg Verbatim Constraint Retention | Live Drift Caught (Turn 12) |
 |---|---:|---:|---:|---:|
 | `full-context` | 52,020 | -0.0% | 100.0% | N/A |
-| `standard-rag` | 12,845 | -75.3% | 100.0% | No |
-| `summaries-only` | 4,343 | -91.7% | 0.0% | No |
-| **`rsym-mcp`** | **5,355** | **-89.7%** | **100.0%** | **Yes (`STALE_DRIFT` -> `rsym_reindex`)** |
+| `standard-rag` | 9,424 | -81.9% | 100.0% | No |
+| `summaries-only` | 4,545 | -91.3% | 8.6% | No |
+| **`rsym-mcp`** | **4,870** | **-90.6%** | **98.8%** | **Yes (`STALE_DRIFT` -> `rsym_reindex`)** |
+
+Retention counts every constraint found in the source text of the returned records. The gap is Turn 11: the source gains a constraint that the stale card lacks until `rsym_reindex`, and the card says so (`CONSTRAINTS_OMITTED`).
 
 ### 5. Prompt-Caching Economics & Honest Failure Modes (`python benchmarks/economics.py`)
 

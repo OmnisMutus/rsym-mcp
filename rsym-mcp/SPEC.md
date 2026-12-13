@@ -8,6 +8,9 @@
 2. **Verbatim Constraint Preservation**:
    - `validate_symbolic_against_canonical()` rejects persistence (`CONSTRAINT_LOSS`) if any canonical constraint (after symmetric PII redaction) is missing verbatim from `symbolic.rendered_block`.
    - When callers omit `constraints`, `DeterministicExtractor` automatically extracts explicit constraints (`CONSTRAINT:`, `SECURITY CONSTRAINT:`, `INVARIANT:`, `NEVER`, `MUST NOT`, `DO NOT`, etc.) while ignoring domain-specific false positives (e.g., quantum Pauli-X `NOT` / `CNOT` gates).
+   - Labelled (`CONSTRAINT:` etc.) and caller-supplied constraints are always kept. Inferred ones (`never`, `must not`, ...) fill a card up to 6 derived / 8 total. Anything found in the source but left off the card, including inferred statements too long for a card, MUST be counted on it: `CONSTRAINTS_OMITTED: <n> more in the source (rsym_expand to read)`, stored as a header field. Code lines over 1,000 characters are treated as data and not counted.
+   - `constraintRetentionPct` is measured against every constraint found in the source text of the returned records, rounded down; `constraintsOmitted` is the number missing from the answer.
+   - Cards carry the extractor version in `derived_by`. Cards from an older version get the notice at read time; `rsym_ingest` (files) or `rsym_reindex` (single records) rewrites them.
 3. **Cryptographic Drift Detection (`STALE_DRIFT`)**:
    - Each `SymbolicRecord` binds `verified_canonical_sha256` to `sha256(canonical.canonical_text)`.
    - `rsym_update_canonical` mutates `canonical_records` **without** modifying `symbolic_records`, guaranteeing that subsequent `rsym_context` and `rsym_expand` calls detect `STALE_DRIFT` until the caller invokes `rsym_reindex`.

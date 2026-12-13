@@ -204,9 +204,10 @@ class RsymContextResult:
     symbolic_tokens: TokenEstimate
     tokens_saved: int
     reduction_pct: float
-    constraint_retention_pct: int
+    constraint_retention_pct: int  # of every constraint found in the returned records' source text
     stale_drift_count: int
     auto_expanded_count: int
+    constraints_omitted: int = 0  # found in the source but not on the returned cards
 
 
 @dataclass
