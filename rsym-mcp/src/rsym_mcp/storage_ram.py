@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .hashing import tokenize_index_terms
+from .hashing import tokenize_query_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 
@@ -84,7 +84,7 @@ class VolatileRamStorageAdapter:
     def search_symbolic(
         self, query: str, limit: int = 24, project: str | None = None
     ) -> list[tuple[SymbolicRecord, float]]:
-        query_terms = tokenize_index_terms(query)
+        query_terms = tokenize_query_terms(query)
         lower_query = query.lower()
         results: list[tuple[SymbolicRecord, float]] = []
 
