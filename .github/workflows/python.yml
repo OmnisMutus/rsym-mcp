@@ -36,6 +36,7 @@ jobs:
       - run: python benchmarks/run_bench.py
       - run: python benchmarks/compare_memory.py
       - run: python benchmarks/public_benchmarks.py --suite all
+      - run: python benchmarks/search_eval.py
       - run: python benchmarks/economics.py
       - run: python benchmarks/eval_llm.py --provider dry-run
       - run: python demo/run_demo.py
