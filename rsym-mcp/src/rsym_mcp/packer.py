@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .dsl import estimate_bpe_tokens
-from .extractors import extract_constraints_from_canonical, extract_open_tasks_from_canonical
+from .extractors import count_omitted_constraints, extract_constraints_from_canonical, extract_open_tasks_from_canonical
 from .hashing import scrub_pii, sha256_hex
 
 SKIP_DIRS = frozenset(
@@ -50,6 +50,7 @@ class PackCluster:
     constraints: list[str]
     open_tasks: list[str]
     sha256_short: str
+    constraints_omitted: int = 0  # found in the section but not listed
 
 
 @dataclass
@@ -163,6 +164,7 @@ def _build_cluster(idx: int, title: str, scope: str, body: str) -> PackCluster:
         raw_words=tok.words,
         observations=obs,
         constraints=constraints,
+        constraints_omitted=count_omitted_constraints(cleaned, constraints),
         open_tasks=tasks,
         sha256_short="0x" + sha256_hex(cleaned)[:8].upper(),
     )
@@ -243,6 +245,8 @@ def pack_path(target: str | Path, max_clusters: int = 8) -> PackResult:
             body_lines.append("CONSTRAINT:")
             for con in c.constraints:
                 body_lines.append(f"  {con}")
+        if c.constraints_omitted:
+            body_lines.append(f"CONSTRAINTS_OMITTED: {c.constraints_omitted} more in the source")
         if c.open_tasks:
             body_lines.append("OPEN_TASK:")
             for t in c.open_tasks:

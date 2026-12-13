@@ -8,6 +8,23 @@ from typing import Any
 
 from .types import SymbolicRecord, TokenEstimate
 
+# Header field carrying how many constraints found in the source are not on the card. Stored with the
+# other header fields (no schema change); rendered next to the CONSTRAINT lines it qualifies.
+OMITTED_CONSTRAINTS_KEY = "CONSTRAINTS_OMITTED"
+
+
+def omitted_constraints_field(count: int) -> dict[str, str]:
+    return {"key": OMITTED_CONSTRAINTS_KEY, "value": f"{count} more in the source (rsym_expand to read)"}
+
+
+def stored_omitted_constraints(header_fields: list[dict[str, str]]) -> int:
+    for h in header_fields:
+        if h["key"] == OMITTED_CONSTRAINTS_KEY:
+            m = re.match(r"\d+", h["value"])
+            return int(m.group()) if m else 0
+    return 0
+
+
 _TIKTOKEN_ENC: Any | None = None
 _TIKTOKEN_CHECKED = False
 
@@ -82,13 +99,20 @@ def render_structured_symbolic_block(
     source_id: str,
     include_constraints: bool = True,
     drift_warning: str | None = None,
+    omitted_constraints: int | None = None,
 ) -> str:
-    """Render a plain-English structured symbolic card (BPE-friendly, verbatim constraints)."""
+    """Render a plain-English structured symbolic card (BPE-friendly, verbatim constraints).
+
+    `omitted_constraints` defaults to the count stored in `header_fields`.
+    """
+    if omitted_constraints is None:
+        omitted_constraints = stored_omitted_constraints(header_fields)
     lines: list[str] = [f"SYMBOL_REF: {symbol_id}"]
     if drift_warning:
         lines.append(f"WARNING: {drift_warning}")
     for h in header_fields:
-        lines.append(f"{h['key']}: {h['value']}")
+        if h["key"] != OMITTED_CONSTRAINTS_KEY:
+            lines.append(f"{h['key']}: {h['value']}")
 
     if observations:
         lines.append("OBSERVATIONS:")
@@ -99,6 +123,9 @@ def render_structured_symbolic_block(
         lines.append("CONSTRAINT:")
         for c in constraints:
             lines.append(f"  {c}")
+    if include_constraints and omitted_constraints > 0:
+        field = omitted_constraints_field(omitted_constraints)
+        lines.append(f"{field['key']}: {field['value']}")
 
     if open_tasks:
         lines.append("OPEN_TASK:")

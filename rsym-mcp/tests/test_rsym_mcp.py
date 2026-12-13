@@ -630,7 +630,10 @@ class TestRsymMcpCore(unittest.TestCase):
         self.assertGreaterEqual(demo_report.top1_hits, 19)
         self.assertTrue(demo_report.stale_drift_detected_on_turn12)
         self.assertTrue(demo_report.drift_cleared_on_turn13)
-        self.assertEqual(demo_report.avg_constraint_retention_pct["rsym-mcp"], 100.0)
+        # Turn 11 adds a constraint to the source; until the turn 13 reindex the stale card lacks it.
+        below = [t.turn for t in demo_report.traces if t.rsym_constraints_retained_pct < 100]
+        self.assertEqual(below, [11])
+        self.assertGreater(demo_report.avg_constraint_retention_pct["rsym-mcp"], 98.0)
         self.assertGreater(demo_report.reduction_vs_full_pct["rsym-mcp"], 50.0)
 
         # 3. Economics report explicitly surfaces failure modes

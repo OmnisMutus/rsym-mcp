@@ -25,7 +25,7 @@ No API keys, no external databases, and no third-party Python packages are requi
 ## Measured Results (`python demo/run_demo.py`)
 
 - **Sample repo**: 6 Python/Markdown files (~2,610 raw tokens after Turn 11 edit)
-- **Top-1 retrieval accuracy**: **20/20**
+- **Top-1 retrieval accuracy**: **19/20** (Turn 12 ranks `README.md` above the stale `src/router.py`)
 - **PII redactions on ingest**: **5**
 - **Turn 11 → 12 `STALE_DRIFT` detected**: **True**
 - **Turn 13 `rsym_reindex` restored `VERIFIED`**: **True**
@@ -34,8 +34,8 @@ No API keys, no external databases, and no third-party Python packages are requi
 | Strategy | Cumulative Input Tokens (20 turns) | Reduction vs Full-Context | Avg Verbatim Constraint Retention |
 |---|---:|---:|---:|
 | `full-context` | 52,020 | -0.0% | 100.0% |
-| `standard-rag` | 12,845 | -75.3% | 100.0% |
-| `summaries-only` | 4,343 | -91.7% | 0.0% |
-| **`rsym-mcp`** | **5,355** | **-89.7%** | **100.0%** |
+| `standard-rag` | 9,424 | -81.9% | 100.0% |
+| `summaries-only` | 4,545 | -91.3% | 8.6% |
+| **`rsym-mcp`** | **4,870** | **-90.6%** | **98.8%** |
 
-Notice the core failure mode that `rsym-mcp` eliminates: `summaries-only` achieves the lowest token count (`4,343`) but loses **100%** of verbatim constraints (`0.0%` retention), whereas `rsym-mcp` stays within ~1,000 tokens of summaries-only (`5,355`, **-89.7%** vs full-context) while preserving **100.0%** of verbatim constraints and catching live `STALE_DRIFT`.
+Notice the core failure mode that `rsym-mcp` eliminates: `summaries-only` achieves the lowest token count (`4,545`) but loses over **90%** of verbatim constraints (`8.6%` retention), whereas `rsym-mcp` stays within ~350 tokens of summaries-only (`4,870`, **-90.6%** vs full-context) while retaining **98.8%** of them and catching live `STALE_DRIFT`. The missing 1.2% is Turn 11: the source gains a constraint that the stale card lacks until the Turn 13 `rsym_reindex`, and the card reports it as `CONSTRAINTS_OMITTED`.

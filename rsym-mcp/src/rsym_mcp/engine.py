@@ -5,11 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from .dsl import (
+    OMITTED_CONSTRAINTS_KEY,
     estimate_bpe_tokens,
+    omitted_constraints_field,
     render_opaque_antipattern_block,
     render_structured_symbolic_block,
+    stored_omitted_constraints,
 )
-from .extractors import DeterministicExtractor
+from .extractors import CODE_DOMAIN, EXTRACTOR_VERSION, DeterministicExtractor, count_omitted_constraints
 from .hashing import scrub_pii, sha256_hex, tokenize_index_terms
 from .types import (
     EVIDENCE_CLASSES,
@@ -40,6 +43,23 @@ SENSITIVE_DOMAINS = frozenset({"biometric", "keystroke", "pointer", "ephemeral"}
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _omitted_from_source(canonical: CanonicalRecord, kept: list[str]) -> int:
+    return count_omitted_constraints(
+        canonical.canonical_text, kept, prose=canonical.domain.lower() != CODE_DOMAIN
+    )
+
+
+def card_omitted_constraints(symbolic: SymbolicRecord, canonical: CanonicalRecord) -> int:
+    """How many constraints in the source text are not on this card.
+
+    Cards from the current extractor carry the count. It is measured again when the card is from an
+    older extractor or the source text has changed since.
+    """
+    if symbolic.derived_by.endswith(EXTRACTOR_VERSION) and symbolic.verified_canonical_sha256 == canonical.sha256:
+        return stored_omitted_constraints(symbolic.header_fields)
+    return _omitted_from_source(canonical, symbolic.constraints)
 
 
 def validate_symbolic_against_canonical(
@@ -102,7 +122,7 @@ def validate_symbolic_against_canonical(
         constraints_preserved=True,
         missing_constraints=[],
         source_link_present=True,
-        notes="Canonical SHA-256 verified; all constraints preserved verbatim and provenance intact.",
+        notes="Canonical SHA-256 verified; all recorded constraints preserved verbatim and provenance intact.",
     )
 
 
@@ -480,6 +500,7 @@ class RsymEngine:
         running_tokens = 0
         total_constraints = 0
         preserved_constraints = 0
+        omitted_constraints = 0
         stale_drift_count = 0
         auto_expanded_count = 0
 
@@ -495,6 +516,7 @@ class RsymEngine:
                 else None
             )
 
+            omitted = card_omitted_constraints(sym, can)
             can_tokens = estimate_bpe_tokens(can.canonical_text).tokens
             should_auto_expand = (
                 auto_expand_threshold > 0
@@ -516,6 +538,7 @@ class RsymEngine:
                             source_id=sym.source_id,
                             include_constraints=include_constraints,
                             drift_warning=drift_warning,
+                            omitted_constraints=0,  # the full text follows
                         ),
                         f"AUTO_EXPANDED_CANONICAL ({can.id}):",
                         can.canonical_text,
@@ -533,6 +556,7 @@ class RsymEngine:
                     source_id=sym.source_id,
                     include_constraints=include_constraints,
                     drift_warning=drift_warning,
+                    omitted_constraints=omitted,
                 )
 
             block_tokens = estimate_bpe_tokens(block).tokens
@@ -562,6 +586,11 @@ class RsymEngine:
                 total_constraints += 1
                 if c in block:
                     preserved_constraints += 1
+            total_constraints += omitted
+            if should_auto_expand:
+                preserved_constraints += omitted
+            else:
+                omitted_constraints += omitted
 
         context_payload = (
             "\n\n---\n\n".join(selected_blocks)
@@ -586,7 +615,7 @@ class RsymEngine:
             else 0.0
         )
         constraint_retention_pct = (
-            round((preserved_constraints / total_constraints) * 100)
+            preserved_constraints * 100 // total_constraints  # floor: 100 only when nothing is missing
             if total_constraints > 0
             else 100
         )
@@ -602,6 +631,7 @@ class RsymEngine:
             tokens_saved=tokens_saved,
             reduction_pct=reduction_pct,
             constraint_retention_pct=constraint_retention_pct,
+            constraints_omitted=omitted_constraints,
             stale_drift_count=stale_drift_count,
             auto_expanded_count=auto_expanded_count,
         )
@@ -678,8 +708,11 @@ class RsymEngine:
         self, canonical: CanonicalRecord, symbol_id: str, extracted: ExtractedSummary
     ) -> SymbolicRecord:
         header_fields = [{"key": "PROJECT", "value": canonical.project}] + [
-            {"key": k, "value": v} for k, v in canonical.metadata.items()
+            {"key": k, "value": v} for k, v in canonical.metadata.items() if k != OMITTED_CONSTRAINTS_KEY
         ]
+        omitted = _omitted_from_source(canonical, extracted.constraints)
+        if omitted:
+            header_fields.append(omitted_constraints_field(omitted))
         rendered_block = render_structured_symbolic_block(
             symbol_id=symbol_id,
             header_fields=header_fields,
