@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "rsym-mcp: Hash-Verified Progressive-Disclosure MCP Memory Layer"
 message: "If you use rsym-mcp or its evaluation harnesses in research or benchmarks, please cite this repository."
 type: software
-version: "0.3.2"
+version: "0.3.3"
 date-released: "2026-12-13"
 license: MIT
 repository-code: "https://github.com/OmnisMutus/rsym-mcp"
