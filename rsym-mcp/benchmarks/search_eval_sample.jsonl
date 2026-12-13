@@ -1,0 +1,12 @@
+{"query": "duplicate billing incident root cause", "project": "SAMPLE", "kind": "keyword", "expected": ["sample:docs/INCIDENTS.md"]}
+{"query": "how long must idempotency keys be retained?", "project": "SAMPLE", "kind": "keyword", "expected": ["sample:docs/INCIDENTS.md"]}
+{"query": "dual-key HMAC rotation decision before Q3", "project": "SAMPLE", "kind": "keyword", "expected": ["sample:docs/MEETING_NOTES.md"]}
+{"query": "architecture overview of the service", "project": "SAMPLE", "kind": "keyword", "expected": ["sample:README.md"]}
+{"query": "why did customers get charged twice?", "project": "SAMPLE", "kind": "paraphrase", "expected": ["sample:docs/INCIDENTS.md"]}
+{"query": "workers ran out of memory on a huge request", "project": "SAMPLE", "kind": "paraphrase", "expected": ["sample:docs/INCIDENTS.md"]}
+{"query": "is it ok to print request contents for debugging?", "project": "SAMPLE", "kind": "paraphrase", "expected": ["sample:docs/MEETING_NOTES.md"]}
+{"query": "what stops someone resending an old signed message?", "project": "SAMPLE", "kind": "paraphrase", "expected": ["sample:src/crypto.py"]}
+{"query": "MAX_CLOCK_SKEW_SECONDS", "project": "SAMPLE", "kind": "identifier", "expected": ["sample:src/crypto.py"]}
+{"query": "DeliveryLedger record_delivery", "project": "SAMPLE", "kind": "identifier", "expected": ["sample:src/storage.py"]}
+{"query": "DEFAULT_RATE_LIMIT_PER_MIN", "project": "SAMPLE", "kind": "identifier", "expected": ["sample:src/router.py"]}
+{"query": "INC-2026-021", "project": "SAMPLE", "kind": "identifier", "expected": ["sample:docs/INCIDENTS.md"]}

@@ -41,7 +41,14 @@ python benchmarks/eval_llm.py --provider ollama    --model qwen2.5:7b          -
 python benchmarks/eval_llm.py --provider anthropic --model claude-sonnet-4-20250514 --out llm-claude.json
 python benchmarks/eval_llm.py --provider openai    --model gpt-4o-mini         --out llm-openai.json
 python benchmarks/eval_llm.py --provider gemini    --model gemini-2.5-flash    --out llm-gemini.json
+
+# 7. Search quality: is the right record ranked first?
+python benchmarks/search_eval.py                       # bundled 12-question sample (smoke check)
+python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions.jsonl --misses --out before.json
+python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions.jsonl --compare before.json
 ```
+
+The bundled sample covers one six-file repository, so it only catches breakage. To judge a ranking change, write 50 or more questions about your own projects (format in the script's docstring) and compare before and after. The database is copied first and never changed. Keep question files about private projects out of the repository.
 
 ---
 
