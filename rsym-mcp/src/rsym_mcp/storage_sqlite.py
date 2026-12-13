@@ -531,9 +531,13 @@ class SqliteStorageAdapter:
             ).fetchall()
             return [self._row_to_canonical(r) for r in rows]
 
-    def count_canonical(self) -> int:
+    def count_canonical(self, project: str | None = None) -> int:
         with self._lock:
-            return int(self._conn.execute("SELECT COUNT(*) FROM canonical_records").fetchone()[0])
+            return int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM canonical_records WHERE ?1 IS NULL OR project = ?1", (project,)
+                ).fetchone()[0]
+            )
 
     def list_symbolic(self) -> list[SymbolicRecord]:
         with self._lock:
@@ -558,10 +562,12 @@ class SqliteStorageAdapter:
             ).fetchone()
             return self._row_to_symbolic(row) if row is not None else None
 
-    def search_symbolic(self, query: str, limit: int = 24) -> list[tuple[SymbolicRecord, float]]:
+    def search_symbolic(
+        self, query: str, limit: int = 24, project: str | None = None
+    ) -> list[tuple[SymbolicRecord, float]]:
         terms = tokenize_index_terms(query)
         if not terms:
-            return [(sym, 1.0) for sym in self.list_symbolic()[:limit]]
+            return [(sym, 1.0) for sym in self.list_symbolic() if project is None or sym.project == project][:limit]
 
         lower_query = query.lower()
         fts_query = " OR ".join(f'"{t.replace(chr(34), "")}"*' for t in terms)
@@ -570,10 +576,10 @@ class SqliteStorageAdapter:
                 """SELECT s.*, (-bm25(symbolic_fts, 0.0, 4.0, 4.0, 3.0, 2.0, 1.0)) AS rank_score
                    FROM symbolic_fts
                    JOIN symbolic_records s ON s.symbol_id = symbolic_fts.symbol_id
-                   WHERE symbolic_fts MATCH ?
+                   WHERE symbolic_fts MATCH ?1 AND (?2 IS NULL OR s.project = ?2)
                    ORDER BY rank_score DESC
-                   LIMIT ?""",
-                (fts_query, max(limit, 32)),
+                   LIMIT ?3""",
+                (fts_query, project, max(limit, 32)),
             ).fetchall()
 
         scored: list[tuple[SymbolicRecord, float]] = []

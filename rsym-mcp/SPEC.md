@@ -43,7 +43,7 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
 
 - **Methods**: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 - **Tools**:
-  1. `rsym_context(query, max_tokens=400, include_constraints=True, auto_expand_if_under_tokens=0)`
+  1. `rsym_context(query, project=None, max_tokens=400, include_constraints=True, auto_expand_if_under_tokens=0)`; `project` limits the search to one project
   2. `rsym_expand(ref_id)`
   3. `rsym_store(title, project, source_id, canonical_text, domain="general", tier=None, observations=None, constraints=None, open_tasks=None)`
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`

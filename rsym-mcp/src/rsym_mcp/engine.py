@@ -41,6 +41,11 @@ from .types import (
 SENSITIVE_DOMAINS = frozenset({"biometric", "keystroke", "pointer", "ephemeral"})
 
 
+def _project_key(label: str | None) -> str | None:
+    """The stored form of a project label ("my repo" -> "MY_REPO"); None when there is no label."""
+    return "_".join(label.strip().upper().split()) or None if label else None
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -480,10 +485,11 @@ class RsymEngine:
 
         stores = self._get_active_stores()
         total_records = sum(s.count_canonical() for s in stores)
+        project = _project_key(request.project)
 
         ranked: list[tuple[StorageAdapter, SymbolicRecord, float]] = []
         for s in stores:
-            ranked.extend((s, sym, score) for sym, score in s.search_symbolic(query, 24))
+            ranked.extend((s, sym, score) for sym, score in s.search_symbolic(query, 24, project=project))
         ranked.sort(key=lambda hit: hit[2], reverse=True)
 
         # Load source text only for the ranked cards, each from the store its card is in.
@@ -592,11 +598,17 @@ class RsymEngine:
             else:
                 omitted_constraints += omitted
 
-        context_payload = (
-            "\n\n---\n\n".join(selected_blocks)
-            if selected_blocks
-            else f"# RSYM_CONTEXT_EMPTY\nQUERY: {query or '(empty)'}\nMATCHED: 0 records"
-        )
+        if selected_blocks:
+            context_payload = "\n\n---\n\n".join(selected_blocks)
+        else:
+            context_payload = f"# RSYM_CONTEXT_EMPTY\nQUERY: {query or '(empty)'}\nMATCHED: 0 records"
+            if project is not None:
+                known = any(s.count_canonical(project) for s in stores)
+                context_payload += f"\nPROJECT: {project}" + (
+                    " (retry without project to search all of memory)"
+                    if known
+                    else " is not in memory; rsym_projects lists the projects that are"
+                )
         # Baseline = source text of the records actually returned in this answer
         # (what the agent would have read by opening those records), NOT all memory.
         full_canonical_payload = (
@@ -676,7 +688,7 @@ class RsymEngine:
         self, project: str | None = None, source_prefix: str | None = None
     ) -> list[tuple[CanonicalRecord, SymbolicRecord, ValidationReport]]:
         """List records (optionally one project / source_id prefix) in file and part order."""
-        proj = "_".join(project.strip().upper().split()) if project else None
+        proj = _project_key(project)
         prefix = source_prefix.lower() if source_prefix else None
         rows: list[tuple[CanonicalRecord, SymbolicRecord, ValidationReport]] = []
         for store in self._get_active_stores():
