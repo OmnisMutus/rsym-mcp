@@ -531,6 +531,10 @@ class SqliteStorageAdapter:
             ).fetchall()
             return [self._row_to_canonical(r) for r in rows]
 
+    def count_canonical(self) -> int:
+        with self._lock:
+            return int(self._conn.execute("SELECT COUNT(*) FROM canonical_records").fetchone()[0])
+
     def list_symbolic(self) -> list[SymbolicRecord]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM symbolic_records").fetchall()

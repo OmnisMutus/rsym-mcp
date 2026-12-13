@@ -479,24 +479,28 @@ class RsymEngine:
         auto_expand_threshold = request.auto_expand_if_under_tokens
 
         stores = self._get_active_stores()
-        all_canonical = [c for s in stores for c in s.list_canonical()]
-        can_by_id = {c.id: c for c in all_canonical}
+        total_records = sum(s.count_canonical() for s in stores)
 
-        ranked: list[tuple[SymbolicRecord, float]] = []
+        ranked: list[tuple[StorageAdapter, SymbolicRecord, float]] = []
         for s in stores:
-            ranked.extend(s.search_symbolic(query, 24))
-        ranked.sort(key=lambda pair: pair[1], reverse=True)
+            ranked.extend((s, sym, score) for sym, score in s.search_symbolic(query, 24))
+        ranked.sort(key=lambda hit: hit[2], reverse=True)
 
+        # Load source text only for the ranked cards, each from the store its card is in.
         seen: set[str] = set()
-        scored: list[tuple[SymbolicRecord, float]] = []
-        for sym, score in ranked:
-            if sym.symbol_id in seen or sym.canonical_id not in can_by_id:
+        scored: list[tuple[SymbolicRecord, CanonicalRecord, float]] = []
+        for s, sym, score in ranked:
+            if sym.symbol_id in seen:
+                continue
+            ranked_can = s.get_canonical_by_id(sym.canonical_id)
+            if ranked_can is None:
                 continue
             seen.add(sym.symbol_id)
-            scored.append((sym, score))
+            scored.append((sym, ranked_can, score))
 
         selected_blocks: list[str] = []
         symbol_refs: list[RsymContextRef] = []
+        returned_canonical: list[CanonicalRecord] = []
         running_tokens = 0
         total_constraints = 0
         preserved_constraints = 0
@@ -504,8 +508,7 @@ class RsymEngine:
         stale_drift_count = 0
         auto_expanded_count = 0
 
-        for sym, score in scored:
-            can = can_by_id[sym.canonical_id]
+        for sym, can, score in scored:
             validation = validate_symbolic_against_canonical(sym, can)
             if validation.status == "STALE_DRIFT":
                 stale_drift_count += 1
@@ -517,14 +520,10 @@ class RsymEngine:
             )
 
             omitted = card_omitted_constraints(sym, can)
-            can_tokens = estimate_bpe_tokens(can.canonical_text).tokens
-            should_auto_expand = (
-                auto_expand_threshold > 0
-                and len(scored) == 1
-                and compression_style == "structured"
-                and can_tokens <= auto_expand_threshold
-                and can_tokens + 40 <= max_tokens
-            )
+            should_auto_expand = False
+            if auto_expand_threshold > 0 and len(scored) == 1 and compression_style == "structured":
+                can_tokens = estimate_bpe_tokens(can.canonical_text).tokens
+                should_auto_expand = can_tokens <= auto_expand_threshold and can_tokens + 40 <= max_tokens
 
             if should_auto_expand:
                 block = "\n".join(
@@ -567,6 +566,7 @@ class RsymEngine:
                 auto_expanded_count += 1
 
             selected_blocks.append(block)
+            returned_canonical.append(can)
             symbol_refs.append(
                 RsymContextRef(
                     symbol_id=sym.symbol_id,
@@ -599,7 +599,6 @@ class RsymEngine:
         )
         # Baseline = source text of the records actually returned in this answer
         # (what the agent would have read by opening those records), NOT all memory.
-        returned_canonical = [can_by_id[ref.canonical_id] for ref in symbol_refs]
         full_canonical_payload = (
             "\n\n".join(f"=== CANONICAL {c.id} ({c.source_id}) ===\n{c.canonical_text}" for c in returned_canonical)
             if selected_blocks
@@ -623,7 +622,7 @@ class RsymEngine:
         return RsymContextResult(
             query=query,
             matched_count=len(symbol_refs),
-            total_records=len(all_canonical),
+            total_records=total_records,
             symbol_refs=symbol_refs,
             context_payload=context_payload,
             canonical_tokens=canonical_tokens,
