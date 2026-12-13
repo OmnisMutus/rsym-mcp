@@ -16,10 +16,10 @@ The product is the Python package in [`rsym-mcp/`](./rsym-mcp/): pure standard l
 ### 1. Install
 
 ```bash
-pip install "rsym-mcp @ git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp"
+pip install rsym-mcp
 ```
 
-This puts `rsym-mcp` (the server), `rsym-ingest` and `rsym-reminder` on your PATH. It isn't on PyPI yet; once it is, this becomes `pip install rsym-mcp`.
+This puts `rsym-mcp` (the server), `rsym-ingest` and `rsym-reminder` on your PATH.
 
 ### 2. Connect it to Claude Code
 
@@ -30,7 +30,7 @@ claude mcp add -s user rsym -- rsym-mcp
 Or, with no install step at all, let `uvx` fetch and run it:
 
 ```bash
-claude mcp add -s user rsym -- uvx --from "git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp" rsym-mcp
+claude mcp add -s user rsym -- uvx rsym-mcp
 ```
 
 Memory lives in one local SQLite file, `~/.rsym/memory.db`. The server, `rsym-ingest` and `rsym-reminder` all use it by default; set `RSYM_DB_PATH` (or pass `--db`) to put it elsewhere.

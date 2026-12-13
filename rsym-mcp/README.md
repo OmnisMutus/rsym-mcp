@@ -15,7 +15,7 @@
 ## Quick Start
 
 ```bash
-pip install "rsym-mcp @ git+https://github.com/OmnisMutus/rsym-mcp#subdirectory=rsym-mcp"
+pip install rsym-mcp
 # From a clone of this folder instead:
 pip install -e .
 # Optional: exact OpenAI o200k_base BPE counts instead of built-in heuristic
