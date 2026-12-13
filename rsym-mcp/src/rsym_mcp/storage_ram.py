@@ -61,6 +61,9 @@ class VolatileRamStorageAdapter:
     def list_canonical(self) -> list[CanonicalRecord]:
         return list(self._canonical.values())
 
+    def count_canonical(self) -> int:
+        return len(self._canonical)
+
     def list_symbolic(self) -> list[SymbolicRecord]:
         return list(self._symbolic.values())
 
