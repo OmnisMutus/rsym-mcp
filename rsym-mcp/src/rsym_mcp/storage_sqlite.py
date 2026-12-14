@@ -679,11 +679,26 @@ class SqliteStorageAdapter:
         scored.sort(key=lambda pair: pair[1], reverse=True)
         return scored[:limit]
 
+    def _sqlite_integrity(self) -> str:
+        """First line of PRAGMA integrity_check, run on a new connection. Caller holds self._lock.
+
+        A connection that has run the check before can call an FTS5 table malformed after another
+        program writes to it, although the file is fine. A new connection reads the file as it is.
+        """
+        path = next((r["file"] for r in self._conn.execute("PRAGMA database_list") if r["name"] == "main"), "")
+        if not path:  # in-memory: no other connection can see it
+            return str(self._conn.execute("PRAGMA integrity_check;").fetchone()[0])
+        timeout_ms = int(self._conn.execute("PRAGMA busy_timeout").fetchone()[0])
+        conn = sqlite3.connect(path, timeout=timeout_ms / 1000.0)
+        try:
+            return str(conn.execute("PRAGMA integrity_check;").fetchone()[0])
+        finally:
+            conn.close()
+
     def check_integrity(self) -> StorageIntegrityReport:
         with self._lock:
             issues: list[str] = []
-            row = self._conn.execute("PRAGMA integrity_check;").fetchone()
-            sqlite_integrity = str(row[0]) if row is not None else "unknown"
+            sqlite_integrity = self._sqlite_integrity()
             if sqlite_integrity != "ok":
                 issues.append(f"PRAGMA integrity_check reported: {sqlite_integrity}")
 
