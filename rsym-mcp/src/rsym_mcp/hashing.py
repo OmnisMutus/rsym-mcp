@@ -124,3 +124,18 @@ def tokenize_index_terms(text: str) -> list[str]:
             seen.add(tok)
             terms.append(tok)
     return terms
+
+
+# Grammar words ignored in queries only. Index terms keep them, so stored cards do not change.
+_QUERY_FILLER = frozenset(
+    (
+        "an as at be by did do does he her his if in is it its me my no of on one or own "
+        "she so some than them then to up we you"
+    ).split()
+)
+
+
+def tokenize_query_terms(text: str) -> list[str]:
+    """Search terms of a query, without grammar words unless there is nothing else in it."""
+    terms = tokenize_index_terms(text)
+    return [t for t in terms if t not in _QUERY_FILLER] or terms

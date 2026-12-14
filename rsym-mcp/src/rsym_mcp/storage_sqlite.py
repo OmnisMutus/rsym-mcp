@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from typing import Callable, Literal, TypeVar
 
-from .hashing import tokenize_index_terms
+from .hashing import tokenize_query_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 SQLITE_SCHEMA_VERSION = 3
@@ -18,6 +18,52 @@ SQLITE_SCHEMA_VERSION = 3
 # realign on open when it is missing and keep rows aligned on every write, so one database file can
 # move between them. It is separate from schema_version, which the two ports number differently.
 FTS_ROWID_KEYED_META = "fts_rowid_keyed"
+
+# The index searches use: card text plus the full source text, with porter stemming.
+#
+# SQL triggers keep it current, not adapter code, because other processes may write to the same file
+# with an older Python build or the TypeScript port. They only know symbolic_fts, which is still
+# maintained for them. Rows are keyed by record_fts_ids.id rather than a table's implicit rowid,
+# which VACUUM may renumber. Bump the version when the layout or triggers change: the index is then
+# rebuilt once on the next open.
+RECORD_FTS_META = "record_fts_version"
+RECORD_FTS_VERSION = "1"
+_OPEN_BUSY_TIMEOUT_MS = 60_000
+_RECORD_FTS_TRIGGERS = ("record_fts_card_insert", "record_fts_card_update", "record_fts_card_delete", "record_fts_source_update")
+_RECORD_FTS_DDL = (
+    "CREATE TABLE record_fts_ids (id INTEGER PRIMARY KEY, symbol_id TEXT NOT NULL UNIQUE)",
+    """CREATE VIRTUAL TABLE record_fts USING fts5(
+         project, source_id, title, source_text, card, tokenize = 'porter unicode61'
+       )""",
+    """CREATE TRIGGER record_fts_card_insert AFTER INSERT ON symbolic_records BEGIN
+         INSERT INTO record_fts_ids (symbol_id) VALUES (NEW.symbol_id);
+         INSERT INTO record_fts (rowid, project, source_id, title, source_text, card)
+           SELECT i.id, NEW.project, NEW.source_id, c.title, c.canonical_text, NEW.rendered_block
+           FROM record_fts_ids i JOIN canonical_records c ON c.id = NEW.canonical_id
+           WHERE i.symbol_id = NEW.symbol_id;
+       END""",
+    """CREATE TRIGGER record_fts_card_update AFTER UPDATE ON symbolic_records
+       WHEN OLD.rendered_block IS NOT NEW.rendered_block OR OLD.canonical_id IS NOT NEW.canonical_id
+         OR OLD.source_id IS NOT NEW.source_id OR OLD.project IS NOT NEW.project
+       BEGIN
+         DELETE FROM record_fts WHERE rowid = (SELECT id FROM record_fts_ids WHERE symbol_id = NEW.symbol_id);
+         INSERT INTO record_fts (rowid, project, source_id, title, source_text, card)
+           SELECT i.id, NEW.project, NEW.source_id, c.title, c.canonical_text, NEW.rendered_block
+           FROM record_fts_ids i JOIN canonical_records c ON c.id = NEW.canonical_id
+           WHERE i.symbol_id = NEW.symbol_id;
+       END""",
+    """CREATE TRIGGER record_fts_card_delete AFTER DELETE ON symbolic_records BEGIN
+         DELETE FROM record_fts WHERE rowid = (SELECT id FROM record_fts_ids WHERE symbol_id = OLD.symbol_id);
+         DELETE FROM record_fts_ids WHERE symbol_id = OLD.symbol_id;
+       END""",
+    """CREATE TRIGGER record_fts_source_update AFTER UPDATE ON canonical_records
+       WHEN OLD.canonical_text IS NOT NEW.canonical_text OR OLD.title IS NOT NEW.title
+       BEGIN
+         UPDATE record_fts SET title = NEW.title, source_text = NEW.canonical_text
+           WHERE rowid IN (SELECT i.id FROM symbolic_records s JOIN record_fts_ids i ON i.symbol_id = s.symbol_id
+                           WHERE s.canonical_id = NEW.id);
+       END""",
+)
 _T = TypeVar("_T")
 
 
@@ -49,7 +95,15 @@ class SqliteStorageAdapter:
         self._conn.execute("PRAGMA synchronous = NORMAL;")
         self._conn.execute(f"PRAGMA busy_timeout = {timeout_ms};")
         self._conn.execute("PRAGMA foreign_keys = ON;")
-        self._migrate_schema()
+        try:
+            # Another server may be rebuilding the search index, which takes seconds on a large
+            # memory. Wait for it here rather than fail to open.
+            self._conn.execute(f"PRAGMA busy_timeout = {max(timeout_ms, _OPEN_BUSY_TIMEOUT_MS)};")
+            self._migrate_schema()
+            self._conn.execute(f"PRAGMA busy_timeout = {timeout_ms};")
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def kind(self) -> Literal["sqlite", "volatile_ram"]:
@@ -201,6 +255,16 @@ class SqliteStorageAdapter:
             if self._get_meta(FTS_ROWID_KEYED_META) != "1":
                 self._rebuild_fts_rows()
                 self._set_meta(FTS_ROWID_KEYED_META, "1")
+
+            if self._get_meta(RECORD_FTS_META) != RECORD_FTS_VERSION:
+                for trigger in _RECORD_FTS_TRIGGERS:
+                    self._conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+                self._conn.execute("DROP TABLE IF EXISTS record_fts")
+                self._conn.execute("DROP TABLE IF EXISTS record_fts_ids")
+                for statement in _RECORD_FTS_DDL:
+                    self._conn.execute(statement)
+                self._rebuild_record_fts()
+                self._set_meta(RECORD_FTS_META, RECORD_FTS_VERSION)
 
             if self._get_meta("next_seq") is None:
                 self._set_meta("next_seq", "0")
@@ -480,6 +544,20 @@ class SqliteStorageAdapter:
         )
         return len(rows)
 
+    def _rebuild_record_fts(self) -> None:
+        """Clear the search index and re-insert every card. Caller holds the transaction."""
+        self._conn.execute("DELETE FROM record_fts")
+        self._conn.execute("DELETE FROM record_fts_ids")
+        self._conn.execute("INSERT INTO record_fts_ids (symbol_id) SELECT symbol_id FROM symbolic_records ORDER BY rowid")
+        self._conn.execute(
+            """INSERT INTO record_fts (rowid, project, source_id, title, source_text, card)
+               SELECT i.id, s.project, s.source_id, c.title, c.canonical_text, s.rendered_block
+               FROM record_fts_ids i
+               JOIN symbolic_records s ON s.symbol_id = i.symbol_id
+               JOIN canonical_records c ON c.id = s.canonical_id
+               ORDER BY i.id"""
+        )
+
     def update_canonical_record(self, canonical: CanonicalRecord) -> None:
         """Atomically update canonical text/digest WITHOUT touching symbolic card (marks STALE_DRIFT)."""
         if canonical.tier != "durable":
@@ -565,7 +643,7 @@ class SqliteStorageAdapter:
     def search_symbolic(
         self, query: str, limit: int = 24, project: str | None = None
     ) -> list[tuple[SymbolicRecord, float]]:
-        terms = tokenize_index_terms(query)
+        terms = tokenize_query_terms(query)
         if not terms:
             return [(sym, 1.0) for sym in self.list_symbolic() if project is None or sym.project == project][:limit]
 
@@ -573,12 +651,16 @@ class SqliteStorageAdapter:
         fts_query = " OR ".join(f'"{t.replace(chr(34), "")}"*' for t in terms)
         with self._lock:
             rows = self._conn.execute(
-                """SELECT s.*, (-bm25(symbolic_fts, 0.0, 4.0, 4.0, 3.0, 2.0, 1.0)) AS rank_score
-                   FROM symbolic_fts
-                   JOIN symbolic_records s ON s.symbol_id = symbolic_fts.symbol_id
-                   WHERE symbolic_fts MATCH ?1 AND (?2 IS NULL OR s.project = ?2)
-                   ORDER BY rank_score DESC
-                   LIMIT ?3""",
+                """SELECT s.*, hits.rank_score
+                   FROM (SELECT i.symbol_id, (-bm25(record_fts, 4.0, 4.0, 3.0, 1.0, 3.0)) AS rank_score
+                         FROM record_fts
+                         JOIN record_fts_ids i ON i.id = record_fts.rowid
+                         WHERE record_fts MATCH ?1
+                           AND (?2 IS NULL OR ?2 = (SELECT project FROM symbolic_records WHERE symbol_id = i.symbol_id))
+                         ORDER BY rank_score DESC
+                         LIMIT ?3) hits
+                   JOIN symbolic_records s ON s.symbol_id = hits.symbol_id
+                   ORDER BY hits.rank_score DESC""",
                 (fts_query, project, max(limit, 32)),
             ).fetchall()
 
@@ -631,6 +713,12 @@ class SqliteStorageAdapter:
                 issues.append(
                     f"FTS5 content desync: {fts_mismatches} row(s) differ between symbolic_fts and "
                     "symbolic_records (missing, extra or changed indexed text). Run recover_fts_index()."
+                )
+            search_mismatches = self._count_record_fts_mismatches()
+            if search_mismatches > 0:
+                issues.append(
+                    f"Search index desync: {search_mismatches} row(s) differ between record_fts and the stored "
+                    "records. Run recover_fts_index()."
                 )
 
             stale_count = int(
@@ -685,6 +773,24 @@ class SqliteStorageAdapter:
         mismatches += sum(1 for sid in fts if sid not in known)
         return mismatches
 
+    def _count_record_fts_mismatches(self) -> int:
+        """Count cards whose record_fts row is missing or differs, plus rows with no card. Caller holds self._lock."""
+        differing = self._conn.execute(
+            """SELECT COUNT(*)
+               FROM symbolic_records s
+               JOIN canonical_records c ON c.id = s.canonical_id
+               LEFT JOIN record_fts_ids i ON i.symbol_id = s.symbol_id
+               LEFT JOIN record_fts f ON f.rowid = i.id
+               WHERE f.rowid IS NULL OR f.project IS NOT s.project OR f.source_id IS NOT s.source_id
+                  OR f.title IS NOT c.title OR f.source_text IS NOT c.canonical_text OR f.card IS NOT s.rendered_block"""
+        ).fetchone()[0]
+        extra = self._conn.execute(
+            """SELECT COUNT(*) FROM record_fts f
+               WHERE NOT EXISTS (SELECT 1 FROM record_fts_ids i JOIN symbolic_records s ON s.symbol_id = i.symbol_id
+                                 WHERE i.id = f.rowid)"""
+        ).fetchone()[0]
+        return int(differing) + int(extra)
+
     @staticmethod
     def _fts_row_digest(*columns: object) -> bytes:
         h = hashlib.sha256()
@@ -694,12 +800,13 @@ class SqliteStorageAdapter:
         return h.digest()
 
     def recover_fts_index(self) -> int:
-        """Atomically rebuild the FTS5 index from authoritative symbolic_records + canonical_records,
-        keyed by symbolic_records rowid (which also realigns rows an older build wrote)."""
+        """Atomically rebuild both FTS5 indexes from authoritative symbolic_records + canonical_records.
+        symbolic_fts is keyed by symbolic_records rowid (which also realigns rows an older build wrote)."""
 
         def _tx() -> int:
             n = self._rebuild_fts_rows()
             self._set_meta(FTS_ROWID_KEYED_META, "1")
+            self._rebuild_record_fts()
             return n
 
         return self._run_in_tx(_tx)
@@ -715,7 +822,12 @@ class SqliteStorageAdapter:
 
     def corrupt_fts_for_recovery_test(self) -> None:
         """Test helper wiping FTS5 rows to verify check_integrity() + recover_fts_index()."""
-        self._run_in_tx(lambda: self._conn.execute("DELETE FROM symbolic_fts;"))
+
+        def _tx() -> None:
+            self._conn.execute("DELETE FROM symbolic_fts;")
+            self._conn.execute("DELETE FROM record_fts;")
+
+        self._run_in_tx(_tx)
 
     def purge_volatile(self) -> None:
         # Volatile records are never stored in SQLite by design.
