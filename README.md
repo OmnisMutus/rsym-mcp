@@ -7,7 +7,7 @@
 - **Compact cards** your agent reads first. Each card summarizes one file (or one section of a long file) and keeps constraints **verbatim**: every line labelled `CONSTRAINT:`, plus rules it infers (`Never …`, `Do not …`). If a file has more inferred rules than fit, the card says how many were left out.
 - **The original text**, recoverable on demand with a live **SHA-256** check, so the agent can always get back to the exact source.
 
-When a file changes after it was ingested, its card is flagged as **stale** instead of silently serving outdated notes.
+When a file changes after it was ingested, `rsym_context` re-ingests it before answering. If it can't (the file is gone, unreadable, or over the per-call limit), the answer names the file as **stale** or **missing** instead of silently serving outdated notes.
 
 The product is the Python package in [`rsym-mcp/`](./rsym-mcp/): pure standard library, Python 3.10+, no required dependencies. (The TypeScript server at the repo root is [legacy](#legacy-typescript-server).)
 
@@ -91,7 +91,7 @@ If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-
 |---|---|
 | `rsym_ingest` | Read a file or folder into memory (one record per file; long files split at headings). Re-runs skip unchanged files. |
 | `rsym_index` | The brief for a project or file: every record's card. A `STALE`/`MISSING` line means the source changed or vanished since ingest. |
-| `rsym_context` | Search memory, or just one `project`, and return compact cards within a token budget. |
+| `rsym_context` | Search memory, or just one `project`, and return compact cards within a token budget. Changed source files are re-ingested first; any it could not refresh are named. |
 | `rsym_expand` | Recover the exact original text of one record, with live SHA-256 verification. Warns first if the source file changed. |
 | `rsym_projects` | List projects with record, file, stale and missing counts. |
 | `rsym_store` | Store a note or decision directly (not from a file). |
@@ -105,6 +105,7 @@ If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-
 - **Secrets and PII are scrubbed by pattern before storage:** private keys, common API token formats (GitHub, Slack, AWS, Google, JWTs, `sk-…` keys, Bearer tokens), `key=value` secrets, emails, US-format phone numbers and SSNs — in text, titles, metadata and constraints. **This is regex-based and not a privacy guarantee.** Anything that doesn't match a pattern is stored as-is, so don't point it at data you couldn't otherwise keep locally, and don't treat it as a data-loss-prevention control.
 - **Sensitive tiers stay in RAM.** Records tagged `biometric`, `keystroke`, `pointer` or `ephemeral` (or stored with `tier: volatile`) never touch disk.
 - **The usage log records counts, not content:** tokens served vs. raw for each read call, with no query text, content or paths. Turn it off with `RSYM_USAGE_LOG=0`.
+- **Searching can write.** When `rsym_context` finds a card whose source file changed, it re-reads that file from the path it was ingested from and updates its records (at most 5 files per call). Set `RSYM_AUTO_REFRESH=0` to only flag changed files.
 - **The optional HTTP server** (`rsym-mcp --transport http`) binds to `127.0.0.1`, supports Bearer auth via `RSYM_HTTP_TOKEN` (timing-safe comparison), caps request bodies at 1 MiB, and sends CORS headers only for allowlisted origins. It reads and writes the same memory file as the stdio server, so set a token before exposing it beyond your machine.
 
 ## When not to use it

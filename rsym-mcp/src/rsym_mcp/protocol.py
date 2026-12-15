@@ -11,8 +11,10 @@ from .brief import build_brief, render_brief
 from .dsl import estimate_bpe_tokens
 from .engine import RsymEngine, card_omitted_constraints
 from .freshness import MISSING, STALE, UNTRACKED, card_freshness, file_freshness, record_file_key, record_freshness, scoped_freshness
+from .refresh import REFRESHED, auto_refresh_enabled, check_and_refresh, merge_outcomes, notice_lines
 from .types import (
     EVIDENCE_CLASSES,
+    CanonicalRecord,
     RsymContextRequest,
     RsymReindexInput,
     RsymStoreInput,
@@ -29,7 +31,7 @@ _GROUP_BY = ("tool", "project", "client", "day")
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "rsym_context",
-        "description": "Retrieve compact, hash-verified symbolic context relevant to a query instead of stuffing full documents into the prompt.",
+        "description": "Retrieve compact, hash-verified symbolic context relevant to a query instead of stuffing full documents into the prompt. Source files that changed since ingest are re-ingested first (REFRESHED line); any it could not refresh are named on a STALE or MISSING line, and their cards may be out of date.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -235,6 +237,16 @@ def _index_cards(engine: RsymEngine, project: str | None, source_prefix: str | N
     ]
 
 
+def _returned_canonicals(engine: RsymEngine, res: Any) -> dict[str, CanonicalRecord]:
+    """symbol_id -> source record, for the cards an rsym_context answer returned."""
+    out: dict[str, CanonicalRecord] = {}
+    for r in res.symbol_refs:
+        exp = engine.expand(r.symbol_id)
+        if exp.ok and exp.canonical is not None:
+            out[r.symbol_id] = exp.canonical
+    return out
+
+
 def _opt_str_list(value: Any) -> list[str] | None:
     if not isinstance(value, list):
         return None
@@ -351,15 +363,22 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         if not isinstance(query, str) or not query.strip():
             return {"isError": True, "content": [{"type": "text", "text": "rsym_context requires a non-empty query string."}]}
         project = str(args["project"]) if args.get("project") else None
-        res = engine.context(
-            RsymContextRequest(
-                query=query,
-                project=project,
-                max_tokens=int(args.get("max_tokens", 400)),
-                include_constraints=bool(args.get("include_constraints", True)),
-                auto_expand_if_under_tokens=int(args.get("auto_expand_if_under_tokens", 0)),
-            )
+        request = RsymContextRequest(
+            query=query,
+            project=project,
+            max_tokens=int(args.get("max_tokens", 400)),
+            include_constraints=bool(args.get("include_constraints", True)),
+            auto_expand_if_under_tokens=int(args.get("auto_expand_if_under_tokens", 0)),
         )
+        res = engine.context(request)
+        cans = _returned_canonicals(engine, res)
+        outcome = check_and_refresh(engine, list(cans.values()), refresh=auto_refresh_enabled(engine))
+        if outcome.files(REFRESHED):
+            # The refreshed files' cards changed, so rank again and check what the new answer returns.
+            res = engine.context(request)
+            cans = _returned_canonicals(engine, res)
+            outcome = merge_outcomes(outcome, check_and_refresh(engine, list(cans.values()), refresh=False))
+        notices = notice_lines(outcome)
         # canonicalTokens / reductionPct: baseline is the source text of the returned
         # records (symbolRefs); totalRecords is the size of memory.
         meta = {
@@ -380,21 +399,24 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
                     "autoExpanded": r.auto_expanded,
                     "status": r.validation.status,
                     "evidence": r.evidence,
+                    "freshness": outcome.of(cans[r.symbol_id]) if r.symbol_id in cans else UNTRACKED,
                 }
                 for r in res.symbol_refs
             ],
+            "refreshedFiles": outcome.files(REFRESHED),
+            "staleFiles": [
+                {"file": rel, "reason": outcome.reasons.get((p, rel), "changed since ingest")}
+                for (p, rel), s in sorted(outcome.status.items())
+                if s == STALE
+            ],
+            "missingFiles": outcome.files(MISSING),
         }
         # Raw-equivalent = source text of the records this answer returned. Not
         # res.canonical_tokens: that covers every record in memory, not the matches.
-        raw = 0
-        for r in res.symbol_refs:
-            exp = engine.expand(r.symbol_id)
-            if exp.ok and exp.canonical is not None:
-                raw += estimate_bpe_tokens(exp.canonical.canonical_text).tokens
+        raw = sum(estimate_bpe_tokens(c.canonical_text).tokens for c in cans.values())
         usage.update(project=project, raw=raw, records=res.matched_count)
-        return {
-            "content": [{"type": "text", "text": f"{res.context_payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]
-        }
+        payload = "\n".join(notices + [res.context_payload]) if notices else res.context_payload
+        return {"content": [{"type": "text", "text": f"{payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]}
 
     if tool_name == "rsym_projects":
         projects = _project_summaries(engine)

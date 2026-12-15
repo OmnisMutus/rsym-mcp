@@ -50,6 +50,16 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`
   5. `rsym_reindex(ref_id, observations=None, constraints=None, open_tasks=None)`
 
+### Source-file freshness in `rsym_context`
+
+Before answering, `rsym_context` checks the source files of the cards it returns (rows in `source_files`; records stored directly are `untracked`). A file whose size and mtime match is fresh. Otherwise its SHA-256 is compared.
+
+- A changed file is re-ingested in place, under the project, path and evidence class it was ingested with and the default section size. Records for parts the file no longer has are deleted. The search then runs again, and the answer starts with `REFRESHED: ... <files>`.
+- At most 5 files are refreshed per call, and none are started after 2 seconds. A changed file that is not refreshed is named on a `STALE:` line with the reason: over the limit, unreadable or binary now, too large, refresh off, or found only after the re-ranking.
+- A file that no longer exists is named on a `MISSING:` line. Its records are kept.
+- `RSYM_META` adds `freshness` to each `symbolRefs` entry (`fresh`, `refreshed`, `stale`, `missing`, `untracked`), plus `refreshedFiles`, `staleFiles` (`{file, reason}`) and `missingFiles`.
+- `RSYM_AUTO_REFRESH=0` turns refreshing off; changed files are then only flagged. The HTTP transport refreshes only when path ingest is allowed (`RSYM_HTTP_ALLOW_INGEST=1`).
+
 ### Transports
 
 - **`stdio` (`rsym_mcp/stdio_server.py`)**: Newline-delimited JSON-RPC 2.0 over `stdin`/`stdout`. No non-JSON logging is written to `stdout`.

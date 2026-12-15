@@ -434,6 +434,90 @@ def file_fingerprint(path: Path, ingested_text: str | None = None) -> tuple[int,
     return st.st_size, st.st_mtime_ns, hashlib.sha256(raw).hexdigest()
 
 
+def _ingest_text(
+    engine: RsymEngine,
+    report: IngestReport,
+    rel: str,
+    text: str,
+    *,
+    key: str,
+    evidence: str,
+    max_section_chars: int,
+    dry_run: bool,
+    seen: set[str],
+) -> None:
+    """Store (or skip as unchanged) every part of one file's text, recording each in `report`."""
+    prefix = f"{key.lower()}:"
+    planned = plan_parts(text, rel, max_section_chars)
+    domain = "document" if os.path.splitext(rel)[1].lower() in PROSE_EXTS else CODE_DOMAIN
+    n = len(planned)
+    for i, part in enumerate(planned, start=1):
+        body = part.body
+        source_id = f"{prefix}{rel}" if n == 1 else f"{prefix}{rel}#{i}"
+        seen.add(source_id.lower())
+        header = f"=== FILE: {rel} ===" if n == 1 else f"=== FILE: {rel} (part {i}/{n}) ==="
+        canonical_text = f"{header}\n{body}"
+        raw_tok = estimate_bpe_tokens(canonical_text).tokens
+        rec = IngestRecord(
+            source_id=source_id,
+            rel_path=rel,
+            part=i,
+            parts=n,
+            action="planned",
+            raw_tokens=raw_tok,
+            redactions=scrub_pii(canonical_text.strip())[1],
+        )
+        report.records.append(rec)
+
+        existing = engine.expand(source_id)
+        if (
+            existing.ok
+            and existing.canonical is not None
+            and existing.canonical.source_id == source_id
+            and existing.canonical.sha256 == _canonical_digest(canonical_text)
+            and existing.canonical.metadata.get("EVIDENCE") == evidence
+            and existing.canonical.metadata.get("SECTION", "") == part.section
+            and existing.symbolic is not None
+            and existing.symbolic.derived_by == engine.extractor_name
+        ):
+            rec.action = "unchanged"
+            rec.symbol_id = existing.symbolic.symbol_id if existing.symbolic else None
+            if existing.symbolic is not None:
+                rec.card_tokens = estimate_bpe_tokens(existing.symbolic.rendered_block).tokens
+            continue
+        if dry_run:
+            continue
+
+        label_text = part.section or (_part_label(body) if n > 1 else "")
+        title = rel if not label_text else f"{rel} › {label_text}"
+        metadata = {"FILE": rel}
+        if part.section:
+            metadata["SECTION"] = part.section
+        if part.covers:
+            metadata["COVERS"] = "; ".join(part.covers)
+        if n > 1:
+            metadata["PART"] = f"{i}/{n}"
+        metadata["RAW_SIZE"] = f"{raw_tok} tok"
+        res = engine.store(
+            RsymStoreInput(
+                title=title,
+                project=key,
+                source_id=source_id,
+                canonical_text=canonical_text,
+                domain=domain,
+                metadata=metadata,
+                evidence=evidence,
+            )
+        )
+        if not res.ok or res.symbolic is None:
+            rec.action = "failed"
+            rec.error = res.error or "store failed"
+            continue
+        rec.action = "updated" if existing.ok else "stored"
+        rec.symbol_id = res.symbolic.symbol_id
+        rec.card_tokens = estimate_bpe_tokens(res.symbolic.rendered_block).tokens
+
+
 def ingest_path(
     engine: RsymEngine,
     target: str | Path,
@@ -473,74 +557,17 @@ def ingest_path(
     seen: set[str] = set()
 
     for rel, text in files:
-        planned = plan_parts(text, rel, max_section_chars)
-        domain = "document" if os.path.splitext(rel)[1].lower() in PROSE_EXTS else CODE_DOMAIN
-        n = len(planned)
-        for i, part in enumerate(planned, start=1):
-            body = part.body
-            source_id = f"{prefix}{rel}" if n == 1 else f"{prefix}{rel}#{i}"
-            seen.add(source_id.lower())
-            header = f"=== FILE: {rel} ===" if n == 1 else f"=== FILE: {rel} (part {i}/{n}) ==="
-            canonical_text = f"{header}\n{body}"
-            raw_tok = estimate_bpe_tokens(canonical_text).tokens
-            rec = IngestRecord(
-                source_id=source_id,
-                rel_path=rel,
-                part=i,
-                parts=n,
-                action="planned",
-                raw_tokens=raw_tok,
-                redactions=scrub_pii(canonical_text.strip())[1],
-            )
-            report.records.append(rec)
-
-            existing = engine.expand(source_id)
-            if (
-                existing.ok
-                and existing.canonical is not None
-                and existing.canonical.source_id == source_id
-                and existing.canonical.sha256 == _canonical_digest(canonical_text)
-                and existing.canonical.metadata.get("EVIDENCE") == evidence
-                and existing.canonical.metadata.get("SECTION", "") == part.section
-                and existing.symbolic is not None
-                and existing.symbolic.derived_by == engine.extractor_name
-            ):
-                rec.action = "unchanged"
-                rec.symbol_id = existing.symbolic.symbol_id if existing.symbolic else None
-                if existing.symbolic is not None:
-                    rec.card_tokens = estimate_bpe_tokens(existing.symbolic.rendered_block).tokens
-                continue
-            if dry_run:
-                continue
-
-            label_text = part.section or (_part_label(body) if n > 1 else "")
-            title = rel if not label_text else f"{rel} › {label_text}"
-            metadata = {"FILE": rel}
-            if part.section:
-                metadata["SECTION"] = part.section
-            if part.covers:
-                metadata["COVERS"] = "; ".join(part.covers)
-            if n > 1:
-                metadata["PART"] = f"{i}/{n}"
-            metadata["RAW_SIZE"] = f"{raw_tok} tok"
-            res = engine.store(
-                RsymStoreInput(
-                    title=title,
-                    project=key,
-                    source_id=source_id,
-                    canonical_text=canonical_text,
-                    domain=domain,
-                    metadata=metadata,
-                    evidence=evidence,
-                )
-            )
-            if not res.ok or res.symbolic is None:
-                rec.action = "failed"
-                rec.error = res.error or "store failed"
-                continue
-            rec.action = "updated" if existing.ok else "stored"
-            rec.symbol_id = res.symbolic.symbol_id
-            rec.card_tokens = estimate_bpe_tokens(res.symbolic.rendered_block).tokens
+        _ingest_text(
+            engine,
+            report,
+            rel,
+            text,
+            key=key,
+            evidence=evidence,
+            max_section_chars=max_section_chars,
+            dry_run=dry_run,
+            seen=seen,
+        )
 
     if not dry_run:
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -567,6 +594,85 @@ def ingest_path(
             storage.delete_source_files(key, gone)
 
     return report
+
+
+def _drop_parts_not_seen(engine: RsymEngine, storage: StorageAdapter, base: str, seen: set[str]) -> int:
+    """Delete the records of one file (`base`, `base#1`, `base#2`, ...) that this ingest did not write.
+
+    A file that shrank from 3 parts to 2 would otherwise keep its old part 3. Parts are numbered
+    from 1 without gaps, so the search stops at the first number with no record.
+    """
+    dropped = 0
+
+    def drop(source_id: str) -> bool:
+        nonlocal dropped
+        exp = engine.expand(source_id)
+        if not exp.ok or exp.canonical is None or exp.canonical.source_id.lower() != source_id.lower():
+            return False
+        if storage.delete_by_canonical_id(exp.canonical.id):
+            dropped += 1
+        return True
+
+    if base.lower() not in seen:
+        drop(base)
+    k = 1
+    while True:
+        source_id = f"{base}#{k}"
+        if source_id.lower() not in seen and not drop(source_id):
+            break
+        k += 1
+    return dropped
+
+
+def refresh_file(
+    engine: RsymEngine,
+    tracked: SourceFile,
+    *,
+    evidence: str = "source",
+    storage: StorageAdapter | None = None,
+    max_section_chars: int = DEFAULT_MAX_SECTION_CHARS,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+) -> str | None:
+    """Re-ingest one tracked file in place, under the project and path it was ingested with.
+
+    Returns None on success, or the reason the file was not refreshed (left as it was).
+    With `storage`, records for parts the file no longer has are deleted.
+    """
+    path = Path(tracked.abs_path)
+    if not path.is_file():
+        return "file is missing"
+    files, skipped = collect_files(path, max_file_bytes)
+    if not files:
+        return skipped[0].split(": ", 1)[-1] if skipped else "unreadable"
+    text = files[0][1]
+    key = tracked.project
+    report = IngestReport(root=str(path), project=key, evidence=evidence, dry_run=False)
+    seen: set[str] = set()
+    _ingest_text(
+        engine,
+        report,
+        tracked.rel_path,
+        text,
+        key=key,
+        evidence=evidence,
+        max_section_chars=max(500, int(max_section_chars)),
+        dry_run=False,
+        seen=seen,
+    )
+    failed = [r for r in report.records if r.action == "failed"]
+    if failed:
+        return failed[0].error or "store failed"
+    if storage is not None:
+        _drop_parts_not_seen(engine, storage, f"{key.lower()}:{tracked.rel_path}", seen)
+    try:
+        size, mtime_ns, digest = file_fingerprint(path, text)
+    except OSError:
+        return "file vanished while it was read"
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    engine.upsert_source_files([SourceFile(key, tracked.rel_path, tracked.abs_path, size, mtime_ns, digest, now_iso)])
+    if size < 0:
+        return "file changed again while it was read"
+    return None
 
 
 def format_report(report: IngestReport, max_skips: int = 12) -> str:
