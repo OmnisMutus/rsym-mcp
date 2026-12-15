@@ -134,6 +134,8 @@ It isn't always a win. From the package's own measurements ([details](./rsym-mcp
 
 The TypeScript server at the repo root (`src/`, Node.js 22.5+) implements the five original tools (`rsym_context`, `rsym_expand`, `rsym_store`, `rsym_update_canonical`, `rsym_reindex`). It lacks `rsym_ingest`/`rsym_index`, source freshness tracking, the usage log, the reminder and the broader secret-scrub patterns. New users should use the Python package.
 
+**It is deprecated.** It gets no new features, only fixes that keep it safe to run against a database the Python package also uses. Its search does not use the Python package's `record_fts` index, but its writes are still indexed there, because SQL triggers keep that index current.
+
 ```bash
 npm install && npm run build && npm test
 node dist/server/cli.js --storage sqlite --db /absolute/path/to/memory.db
