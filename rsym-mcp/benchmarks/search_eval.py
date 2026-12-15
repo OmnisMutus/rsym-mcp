@@ -42,6 +42,10 @@ from rsym_mcp.ingest import ingest_path  # noqa: E402
 SAMPLE_QUESTIONS = Path(__file__).resolve().parent / "search_eval_sample.jsonl"
 SAMPLE_REPO = ROOT / "demo" / "sample_repo"
 SAMPLE_PROJECT = "SAMPLE"
+REPO_QUESTIONS = Path(__file__).resolve().parent / "search_eval_repo.jsonl"
+REPO_PROJECT = "RSYM"
+# The package's own code and docs, minus its tests and the sample repo (ingested as SAMPLE).
+REPO_EXCLUDE = ("tests", "demo/sample_repo", "build", "dist", "*.egg-info", "*.jsonl")
 KINDS = ("keyword", "paraphrase", "identifier")
 
 
@@ -224,6 +228,19 @@ def evaluate_database(db_path: str | Path, questions: list[Question]) -> SearchE
             storage.close()
 
 
+def evaluate_repo() -> SearchEvalReport:
+    """Evaluate questions about this package on its own code and docs (with the sample repo as a second project)."""
+    with tempfile.TemporaryDirectory(prefix="rsym-search-eval-") as tmp:
+        storage = SqliteStorageAdapter(Path(tmp) / "repo.sqlite")
+        try:
+            engine = RsymEngine(storage=storage)
+            ingest_path(engine, ROOT, project=REPO_PROJECT, exclude=list(REPO_EXCLUDE))
+            ingest_path(engine, SAMPLE_REPO, project=SAMPLE_PROJECT)
+            return evaluate(storage, load_questions(REPO_QUESTIONS))
+        finally:
+            storage.close()
+
+
 def evaluate_sample() -> SearchEvalReport:
     """Evaluate the bundled questions on the bundled demo repository."""
     with tempfile.TemporaryDirectory(prefix="rsym-search-eval-") as tmp:
@@ -272,6 +289,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Measure how well rsym search ranks the right record.")
     ap.add_argument("--db", help="memory database to evaluate (a copy is used); needs --questions")
     ap.add_argument("--questions", help="questions file (JSON lines)")
+    ap.add_argument(
+        "--suite",
+        choices=("sample", "repo"),
+        default="sample",
+        help="bundled questions when --db is not given: sample (12, demo repo) or repo (36, this package's own code and docs)",
+    )
     ap.add_argument("--misses", action="store_true", help="list every question whose file is not ranked first")
     ap.add_argument("--out", help="write the full report as JSON")
     ap.add_argument("--compare", help="earlier --out file to compare with")
@@ -280,7 +303,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--db and --questions go together")
 
     try:
-        report = evaluate_database(args.db, load_questions(args.questions)) if args.db else evaluate_sample()
+        if args.db:
+            report = evaluate_database(args.db, load_questions(args.questions))
+        else:
+            report = evaluate_repo() if args.suite == "repo" else evaluate_sample()
         before = json.loads(Path(args.compare).read_text(encoding="utf-8")) if args.compare else None
     except (OSError, ValueError, KeyError) as err:
         print(f"[search-eval] {err}", file=sys.stderr)

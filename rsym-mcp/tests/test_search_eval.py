@@ -20,6 +20,7 @@ from benchmarks.search_eval import (  # noqa: E402
     Question,
     evaluate,
     evaluate_database,
+    evaluate_repo,
     evaluate_sample,
     file_of,
     load_questions,
@@ -108,6 +109,13 @@ class SearchEval(unittest.TestCase):
         self.assertEqual(rep.overall.questions, 12)
         self.assertEqual(rep.by_kind["identifier"].file_hit1, 100.0)
         self.assertGreaterEqual(rep.overall.file_hit1, 80.0)
+
+    def test_repo_questions_still_point_at_real_files(self) -> None:
+        # evaluate() raises if an expected file is gone, so a rename that orphans a question fails here.
+        rep = evaluate_repo()
+        self.assertEqual(rep.overall.questions, 36)
+        self.assertEqual(set(rep.by_kind), {"keyword", "paraphrase", "identifier"})
+        self.assertGreaterEqual(rep.overall.file_hit10, 60.0)  # a floor against breakage, not a target
 
 
 if __name__ == "__main__":
