@@ -49,7 +49,7 @@ python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions
 python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions.jsonl --compare before.json
 ```
 
-The bundled sample covers one six-file repository, so it only catches breakage. The `repo` suite asks 36 questions (12 keyword, 12 reworded, 12 identifier) about this package itself: its code, docs, benchmarks and examples (tests excluded), with the sample repository as a second project. Anyone can rerun it, but it is still small, and its scores move as the code changes. On 0.4.x: right file first 50%, top 10 92%, in the default answer 64%. Reworded questions: first 33%, top 10 83%. Identifiers: first 42%, because files that import a name often outrank the file that defines it.
+The bundled sample covers one six-file repository, so it only catches breakage. The `repo` suite asks 36 questions (12 keyword, 12 reworded, 12 identifier) about this package itself: its code, docs, benchmarks and examples (tests excluded), with the sample repository as a second project. Anyone can rerun it, but it is still small, and its scores move as the code changes. Right file first 69%, top 10 94%, in the default answer 75%. Reworded questions: first 33%, top 10 83%. Identifiers: first 100% (42% before the file that defines a name was ranked above the files that use it).
 
 To judge a ranking change, write 50 or more questions about your own projects (format in the script's docstring) and compare before and after. The database is copied first and never changed. Keep question files about private projects out of the repository.
 

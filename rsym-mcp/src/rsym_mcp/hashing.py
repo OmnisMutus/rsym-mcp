@@ -139,3 +139,33 @@ def tokenize_query_terms(text: str) -> list[str]:
     """Search terms of a query, without grammar words unless there is nothing else in it."""
     terms = tokenize_index_terms(text)
     return [t for t in terms if t not in _QUERY_FILLER] or terms
+
+
+DEFINITION_BOOST = 3.0  # score multiplier for a record that defines an identifier the query names
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def query_identifiers(query: str) -> list[str]:
+    """Code names in a query: snake_case, camelCase/PascalCase, or _private (`a.b.c` gives `c`)."""
+    out: list[str] = []
+    for tok in _IDENT.findall(query):
+        name = tok.split(".")[-1]
+        if "_" in name.strip("_") or re.search(r"[a-z][A-Z]", name) or (name.startswith("_") and len(name) > 3):
+            if name not in out:
+                out.append(name)
+    return out
+
+
+def defines_identifier(text: str, names: list[str]) -> bool:
+    """Whether `text` defines one of `names` (def/class/function/const/... NAME, or NAME = ... at line start)."""
+    for name in names:
+        n = re.escape(name)
+        if re.search(
+            rf"(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+            rf"(?:def|class|function|const|let|var|interface|type|enum|struct|fn|func)\s+{n}\b",
+            text,
+        ):
+            return True
+        if re.search(rf"(?m)^[ \t]*{n}\s*(?::[^=\n]*)?=(?!=)", text):
+            return True
+    return False
