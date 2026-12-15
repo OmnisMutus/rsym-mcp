@@ -593,6 +593,11 @@ def ingest_path(
             gone = [sf.rel_path for sf in storage.list_source_files(key) if sf.rel_path not in kept]
             storage.delete_source_files(key, gone)
 
+    changed = any(r.action in ("stored", "updated") for r in report.records) or (report.pruned and not dry_run)
+    maintain = getattr(storage or engine.primary_storage, "optimize_search_index_if_fragmented", None)
+    if changed and not dry_run and maintain is not None:
+        maintain()
+
     return report
 
 

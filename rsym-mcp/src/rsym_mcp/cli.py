@@ -58,7 +58,26 @@ def main(argv: list[str] | None = None) -> int:
         default=int(os.environ.get("RSYM_HTTP_PORT", "3847")),
         help="Bind port for --transport http (default: 3847).",
     )
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Merge the search indexes and VACUUM the --db file, print its size before and after, and exit. "
+        "Other servers' writes wait while it runs (a few seconds on a 200 MB file).",
+    )
     args = parser.parse_args(argv)
+
+    if args.compact:
+        if args.storage != "sqlite":
+            parser.error("--compact needs --storage sqlite")
+        if not Path(args.db).is_file():
+            parser.error(f"--compact: no database at {args.db}")
+        store = SqliteStorageAdapter(str(args.db))
+        try:
+            before, after = store.compact()
+        finally:
+            store.close()
+        print(f"[rsym-mcp] Compacted {args.db}: {before / 1e6:.1f} MB -> {after / 1e6:.1f} MB")
+        return 0
 
     volatile_ram = VolatileRamStorageAdapter(allows_durable=(args.storage == "ram"))
     primary_storage: StorageAdapter

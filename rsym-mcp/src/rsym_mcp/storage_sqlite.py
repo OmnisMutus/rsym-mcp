@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 from typing import Callable, Literal, TypeVar
@@ -813,6 +814,67 @@ class SqliteStorageAdapter:
             h.update(str(col if col is not None else "").encode("utf-8"))
             h.update(b"\x00")
         return h.digest()
+
+    def optimize_search_index(self) -> None:
+        """Merge each FTS5 index into one segment.
+
+        Every card rewrite leaves old index segments and tombstones behind; on a long-used memory the
+        older symbolic_fts index grew to six times its merged size. Takes about a second per 5,000 records.
+        """
+
+        def _tx() -> None:
+            for table in self._FTS_TABLES:
+                self._conn.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
+            counts = {t: int(self._conn.execute(f"SELECT COUNT(*) FROM {t}_data").fetchone()[0]) for t in self._FTS_TABLES}
+            self._set_meta(self._FTS_BLOCKS_KEY, json.dumps(counts))
+
+        self._run_in_tx(_tx)
+
+    _FTS_TABLES = ("symbolic_fts", "record_fts")
+    _FTS_BLOCKS_KEY = "fts_blocks_after_optimize"
+
+    def _fts_blocks(self) -> dict[str, int]:
+        with self._lock:
+            return {t: int(self._conn.execute(f"SELECT COUNT(*) FROM {t}_data").fetchone()[0]) for t in self._FTS_TABLES}
+
+    def optimize_search_index_if_fragmented(self, growth: float = 2.0, min_blocks: int = 200) -> bool:
+        """Merge the search indexes once either has grown `growth` times since the last merge.
+
+        The first call on a database merges, to record a baseline. Below `min_blocks` stored blocks
+        nothing is merged. Returns whether it merged.
+        """
+        blocks = self._fts_blocks()
+        try:
+            with self._lock:
+                stored = self._get_meta(self._FTS_BLOCKS_KEY)
+            baseline = json.loads(stored or "null")
+        except ValueError:
+            baseline = None
+        if isinstance(baseline, dict):
+            grown = any(n > max(min_blocks, growth * int(baseline.get(t, 0))) for t, n in blocks.items())
+            if not grown:
+                return False
+        elif max(blocks.values()) <= min_blocks:
+            return False
+        self.optimize_search_index()
+        return True
+
+    def compact(self) -> tuple[int, int]:
+        """Merge the search indexes, then VACUUM to give free space back. Returns (bytes before, bytes after).
+
+        VACUUM needs the file to itself for a moment, so other servers' writes wait (busy_timeout).
+        It may renumber rows of tables without an INTEGER PRIMARY KEY; if the integrity check then finds
+        symbolic_fts out of line with symbolic_records, the search indexes are rebuilt.
+        """
+        path = next((r["file"] for r in self._conn.execute("PRAGMA database_list") if r["name"] == "main"), "")
+        before = os.path.getsize(path) if path else 0
+        self.optimize_search_index()
+        with self._lock:
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if not self.check_integrity().ok:
+            self.recover_fts_index()
+        return before, (os.path.getsize(path) if path else 0)
 
     def recover_fts_index(self) -> int:
         """Atomically rebuild both FTS5 indexes from authoritative symbolic_records + canonical_records.
