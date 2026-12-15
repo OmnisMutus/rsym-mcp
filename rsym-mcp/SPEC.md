@@ -50,6 +50,12 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`
   5. `rsym_reindex(ref_id, observations=None, constraints=None, open_tasks=None)`
 
+### Filling the `rsym_context` budget
+
+Cards are added in rank order while they fit in `max_tokens`. A card is skipped, rather than repeated, when another card in the answer has exactly the same observations and constraints (typically the same file ingested under two projects). A card also does not repeat a constraint line under OBSERVATIONS.
+
+The budget left after the cards names up to 6 further matches, one line each, under `MORE MATCHES (rsym_expand to read):`. Skipped duplicates appear there marked `(same text as SYM_…)`. The whole answer stays within `max_tokens`. `RSYM_META.moreRefs` lists them (`symbolId`, `sourceId`, optional `note`). They are not counted in `matchedCount` or `symbolRefs`, or in the raw-equivalent baseline.
+
 ### Source-file freshness in `rsym_context`
 
 Before answering, `rsym_context` checks the source files of the cards it returns (rows in `source_files`; records stored directly are `untracked`). A file whose size and mtime match is fresh. Otherwise its SHA-256 is compared.
