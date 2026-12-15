@@ -192,9 +192,48 @@ class _Base:
         self.assertEqual([g["group"] for g in by_day], ["2020-01-01", "2030-06-15"])
         self.assertEqual(by_day[0]["ratio"], 10.0)
 
+    def test_conservative_figure_counts_one_record_per_answer(self) -> None:
+        self.call("rsym_context", {"query": QUERY, "max_tokens": 4000})
+        self.call("rsym_index", {"project": "corpus"})
+        self.call("rsym_projects")
+        ctx, brief, projects = self.rows()
+        self.assertGreater(ctx.records, 1)
+        self.assertLess(ctx.conservative_raw_tokens, ctx.raw_equivalent_tokens)
+        self.assertGreater(ctx.conservative_raw_tokens, 0)
+        self.assertEqual(brief.conservative_raw_tokens, brief.raw_equivalent_tokens // brief.records)
+        self.assertEqual(projects.conservative_raw_tokens, 0)
+        t = self.usage()["totals"]
+        low = ctx.conservative_raw_tokens + brief.conservative_raw_tokens
+        served = ctx.served_tokens + brief.served_tokens + projects.served_tokens
+        self.assertEqual((t["conservativeCalls"], t["conservativeRawTokens"]), (3, low))
+        self.assertEqual(t["conservativeSavedTokens"], low - served)
+        self.assertEqual(t["conservativeRatio"], round(low / served, 1))
+        self.assertLess(t["conservativeRatio"], t["ratio"])
+        self.assertIn("low ratio", _text(self.call("rsym_usage")))
+
+    def test_rows_without_conservative_figure_are_left_out_of_it(self) -> None:
+        self.engine.append_usage(UsageRow("2020-01-01T00:00:00.000000Z", "rsym_context", "", "unknown", 10, 100, 2))
+        self.engine.append_usage(UsageRow("2020-01-02T00:00:00.000000Z", "rsym_context", "", "unknown", 20, 80, 2, 40))
+        t = self.usage()["totals"]
+        self.assertEqual((t["calls"], t["ratio"]), (2, 6.0))
+        self.assertEqual((t["conservativeCalls"], t["conservativeRawTokens"], t["conservativeRatio"]), (1, 40, 2.0))
+
     def test_empty_log_ratio_is_null(self) -> None:
         s = self.usage()
-        self.assertEqual(s["totals"], {"calls": 0, "servedTokens": 0, "rawEquivalentTokens": 0, "savedTokens": 0, "ratio": None})
+        self.assertEqual(
+            s["totals"],
+            {
+                "calls": 0,
+                "servedTokens": 0,
+                "rawEquivalentTokens": 0,
+                "savedTokens": 0,
+                "ratio": None,
+                "conservativeCalls": 0,
+                "conservativeRawTokens": 0,
+                "conservativeSavedTokens": 0,
+                "conservativeRatio": None,
+            },
+        )
         self.assertEqual(s["groups"], [])
         self.assertIn("n/a", _text(self.call("rsym_usage")))
 
@@ -249,6 +288,35 @@ class TestUsageSqlite(_Base, unittest.TestCase):
         conn.close()
         self.assertEqual(len(stored), 1)
         self.assertNotIn("zebracorn", json.dumps(stored).lower())
+
+    def test_old_usage_table_gains_the_conservative_column(self) -> None:
+        self.storage.close()
+        db = str(self.tmp / "mem.sqlite")
+        conn = sqlite3.connect(db)
+        conn.execute("DROP TABLE usage_log")
+        conn.execute(
+            """CREATE TABLE usage_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_iso TEXT NOT NULL, tool TEXT NOT NULL,
+               project TEXT NOT NULL, client TEXT NOT NULL, served_tokens INTEGER NOT NULL,
+               raw_equivalent_tokens INTEGER NOT NULL, records INTEGER NOT NULL)"""
+        )
+        conn.execute("INSERT INTO usage_log VALUES (NULL, '2020-01-01T00:00:00.000000Z', 'rsym_context', '', 'old', 10, 100, 2)")
+        conn.commit()
+        conn.close()
+        self.storage = SqliteStorageAdapter(db)
+        self.engine = RsymEngine(storage=self.storage)
+        self.call("rsym_projects")
+        old, new = self.rows()
+        self.assertIsNone(old.conservative_raw_tokens)
+        self.assertEqual(new.conservative_raw_tokens, 0)
+        # An older build's insert, which names only the original columns, still works.
+        conn = sqlite3.connect(db)
+        conn.execute(
+            """INSERT INTO usage_log (ts_iso, tool, project, client, served_tokens, raw_equivalent_tokens, records)
+               VALUES ('2020-01-02T00:00:00.000000Z', 'rsym_context', '', 'old', 5, 50, 1)"""
+        )
+        conn.commit()
+        conn.close()
+        self.assertEqual(len(self.rows()), 3)
 
     def test_old_db_without_table_gains_it(self) -> None:
         self.storage.close()

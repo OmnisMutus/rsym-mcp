@@ -140,7 +140,7 @@ If the console script is not on PATH, use `python -m rsym_mcp.reminder_cli --db 
 | `rsym_store` | Ingest raw text with symmetric PII redaction, durable/volatile tier enforcement, automatic verbatim constraint extraction, and pre-persistence invariant checks. |
 | `rsym_update_canonical` | Mutate canonical text in place **without** silently rewriting the symbolic card — immediately flags `STALE_DRIFT`. |
 | `rsym_reindex` | Explicitly re-derive and re-verify the symbolic card from authoritative canonical text, clearing `STALE_DRIFT`. |
-| `rsym_usage` | Report tokens served vs raw-equivalent from the per-call usage log, grouped by tool, project, client or day (an upper bound on savings). |
+| `rsym_usage` | Report tokens served vs raw-equivalent from the per-call usage log, grouped by tool, project, client or day with two ratios: an upper bound (every record an answer covered) and a conservative one (one record per answer). |
 
 ---
 

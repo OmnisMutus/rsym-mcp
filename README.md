@@ -97,7 +97,7 @@ If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-
 | `rsym_store` | Store a note or decision directly (not from a file). |
 | `rsym_update_canonical` | Change a record's text; its card is marked `STALE_DRIFT` instead of being silently rewritten. |
 | `rsym_reindex` | Re-derive and re-verify a card from its current text, clearing `STALE_DRIFT`. |
-| `rsym_usage` | Tokens served vs. raw-equivalent tokens, from the local usage log. |
+| `rsym_usage` | Tokens served vs. raw-equivalent tokens, from the local usage log: an upper bound, and a conservative figure that counts one file per answer. |
 
 ## What it stores, and what it doesn't
 
