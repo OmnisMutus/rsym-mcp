@@ -135,7 +135,7 @@ If the console script is not on PATH, use `python -m rsym_mcp.reminder_cli --db 
 
 | Tool | Purpose |
 |---|---|
-| `rsym_context` | Retrieve compact, hash-verified symbolic cards within `max_tokens`, from all of memory or one `project` (supports `auto_expand_if_under_tokens` for single-hop small records). |
+| `rsym_context` | Retrieve compact, hash-verified symbolic cards within `max_tokens`, from all of memory or one `project` (supports `auto_expand_if_under_tokens` for single-hop small records). Re-ingests changed source files first and names any it could not refresh (`RSYM_AUTO_REFRESH=0` to only flag them). |
 | `rsym_expand` | Recover full verbatim canonical evidence, provenance, and live SHA-256 verification status. |
 | `rsym_store` | Ingest raw text with symmetric PII redaction, durable/volatile tier enforcement, automatic verbatim constraint extraction, and pre-persistence invariant checks. |
 | `rsym_update_canonical` | Mutate canonical text in place **without** silently rewriting the symbolic card — immediately flags `STALE_DRIFT`. |
