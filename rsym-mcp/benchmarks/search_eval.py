@@ -65,6 +65,8 @@ class QuestionResult:
     in_answer: bool  # an expected file is in the rsym_context answer at the default budget
     in_project_answer: bool  # ... when rsym_context is given the question's project
     top: str  # source_id ranked first
+    in_answer_or_ref: bool = False  # ... as a card or a MORE MATCHES reference
+    in_project_answer_or_ref: bool = False
 
 
 @dataclass
@@ -79,6 +81,8 @@ class Summary:
     project_file_hit1: float
     project_file_hit10: float
     in_project_answer: float
+    in_answer_or_ref: float = 0.0
+    in_project_answer_or_ref: float = 0.0
 
 
 @dataclass
@@ -145,6 +149,8 @@ def _summary(rows: list[QuestionResult]) -> Summary:
         project_file_hit1=pct(within(scoped, 1)),
         project_file_hit10=pct(within(scoped, 10)),
         in_project_answer=pct(sum(r.in_project_answer for r in rows)),
+        in_answer_or_ref=pct(sum(r.in_answer_or_ref for r in rows)),
+        in_project_answer_or_ref=pct(sum(r.in_project_answer_or_ref for r in rows)),
     )
 
 
@@ -189,6 +195,10 @@ def evaluate(storage: SqliteStorageAdapter, questions: list[Question]) -> Search
                 in_answer=any(file_of(r.source_id) in files for r in answer.symbol_refs),
                 in_project_answer=any(file_of(r.source_id) in files for r in project_answer.symbol_refs),
                 top=hits[0][0].source_id if hits else "",
+                in_answer_or_ref=any(file_of(r.source_id) in files for r in [*answer.symbol_refs, *answer.more_refs]),
+                in_project_answer_or_ref=any(
+                    file_of(r.source_id) in files for r in [*project_answer.symbol_refs, *project_answer.more_refs]
+                ),
             )
         )
 
@@ -240,13 +250,14 @@ def format_report(report: SearchEvalReport, *, misses: bool = False, before: dic
         f"Search evaluation: {report.overall.questions} questions, {report.records} records, "
         f"rsym_context median {report.context_median_ms} ms / p95 {report.context_p95_ms} ms",
         "",
-        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st with project set | top 10 with project | In answer with project |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st with project set | top 10 with project | In answer with project | ... or referenced | ... or referenced, with project |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, s in [("all", report.overall), *report.by_kind.items()]:
         lines.append(
             f"| {label} | {s.questions} | {s.file_hit1}% | {s.file_hit3}% | {s.file_hit10}% | {s.file_mrr} | "
-            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% | {s.in_project_answer}% |"
+            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% | {s.in_project_answer}% | "
+            f"{s.in_answer_or_ref}% | {s.in_project_answer_or_ref}% |"
         )
     if before is not None:
         old, new = before["overall"], asdict(report.overall)
