@@ -1,0 +1,36 @@
+{"query": "trusted publishing release tag must match the package version", "project": "RSYM", "kind": "keyword", "expected": ["rsym:RELEASING.md"]}
+{"query": "biometric keystroke pointer ephemeral records never touch disk", "project": "RSYM", "kind": "keyword", "expected": ["rsym:README.md", "rsym:SPEC.md"]}
+{"query": "bm25 weights porter unicode61 tokenizer record_fts", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/storage_sqlite.py", "rsym:SPEC.md"]}
+{"query": "Bearer token compare_digest request body cap 413", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/http_server.py"]}
+{"query": "pem p12 keystore secret file extensions skipped", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/ingest.py"]}
+{"query": "LongMemEval LoCoMo schema smoke suite", "project": "RSYM", "kind": "keyword", "expected": ["rsym:benchmarks/public_benchmarks.py"]}
+{"query": "raw-equivalent tokens upper bound on savings caveat", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/protocol.py"]}
+{"query": "refresh limit five files two seconds per call", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/refresh.py", "rsym:SPEC.md"]}
+{"query": "handoff pack constraints for another agent", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/packer.py", "rsym:src/rsym_mcp/pack_cli.py"]}
+{"query": "session start reminder stale since ingest projects", "project": "RSYM", "kind": "keyword", "expected": ["rsym:src/rsym_mcp/reminder_cli.py"]}
+{"query": "LangGraph memory node example", "project": "RSYM", "kind": "keyword", "expected": ["rsym:examples/langgraph_memory.py"]}
+{"query": "twenty turn demo knowledge update", "project": "RSYM", "kind": "keyword", "expected": ["rsym:demo/run_demo.py", "rsym:demo/DEMO.md"]}
+{"query": "how do I publish a new version to the package index?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:RELEASING.md"]}
+{"query": "what stops a stranger on the network from calling my memory server?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/http_server.py", "rsym:README.md"]}
+{"query": "how are passwords kept out of the notes it saves?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/hashing.py", "rsym:README.md"]}
+{"query": "what happens to a note when its document was edited after loading it?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/freshness.py", "rsym:src/rsym_mcp/refresh.py", "rsym:README.md", "rsym:SPEC.md"]}
+{"query": "how is a long markdown document cut into pieces?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/ingest.py"]}
+{"query": "where is the one-page overview of a project put together?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/brief.py"]}
+{"query": "how does it pick which saved notes answer a question best?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/storage_sqlite.py", "rsym:src/rsym_mcp/engine.py"]}
+{"query": "compare this memory with replaying the whole conversation every time", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:benchmarks/compare_memory.py"]}
+{"query": "how much money would it save in a month?", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:benchmarks/economics.py"]}
+{"query": "keep sensitive sensor readings in memory only, never written to a file", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/storage_ram.py", "rsym:src/rsym_mcp/engine.py", "rsym:README.md"]}
+{"query": "turning a long passage into a short summary card", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/extractors.py", "rsym:src/rsym_mcp/dsl.py"]}
+{"query": "run it so a desktop chat app can talk to it", "project": "RSYM", "kind": "paraphrase", "expected": ["rsym:src/rsym_mcp/cli.py", "rsym:src/rsym_mcp/stdio_server.py", "rsym:README.md"]}
+{"query": "rsym_update_canonical", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/engine.py", "rsym:src/rsym_mcp/protocol.py"]}
+{"query": "check_and_refresh", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/refresh.py"]}
+{"query": "tokenize_query_terms", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/hashing.py"]}
+{"query": "render_structured_symbolic_block", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/dsl.py"]}
+{"query": "_sqlite_integrity", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/storage_sqlite.py"]}
+{"query": "file_fingerprint", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/ingest.py"]}
+{"query": "build_reminder", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/reminder_cli.py"]}
+{"query": "VolatileRamStorageAdapter", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/storage_ram.py"]}
+{"query": "RsymContextRequest", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/types.py"]}
+{"query": "execute_tool_call", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/integrations.py"]}
+{"query": "plan_parts", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/ingest.py"]}
+{"query": "scoped_freshness", "project": "RSYM", "kind": "identifier", "expected": ["rsym:src/rsym_mcp/freshness.py"]}
