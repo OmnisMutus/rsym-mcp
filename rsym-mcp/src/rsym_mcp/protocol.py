@@ -417,6 +417,10 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
                 }
                 for r in res.symbol_refs
             ],
+            "moreRefs": [
+                {"symbolId": r.symbol_id, "sourceId": r.source_id, **({"note": r.note} if r.note else {})}
+                for r in res.more_refs
+            ],
             "refreshedFiles": outcome.files(REFRESHED),
             "staleFiles": [
                 {"file": rel, "reason": outcome.reasons.get((p, rel), "changed since ingest")}

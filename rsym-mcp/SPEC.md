@@ -32,7 +32,7 @@ Powered by Python 3.10+ stdlib `sqlite3` with FTS5 (`isolation_level=None`, expl
   - `canonical_records(id PRIMARY KEY, source_id UNIQUE, ..., tier CHECK (tier = 'durable'), sha256)`
   - `symbolic_records(symbol_id PRIMARY KEY, canonical_id REFERENCES canonical_records(id) ON DELETE CASCADE, ..., verified_canonical_sha256)`
   - `symbolic_fts USING fts5(symbol_id UNINDEXED, project, source_id, title, rendered_block, index_terms)`. Each row's rowid is the rowid of its `symbolic_records` row (kept stable by the `ON CONFLICT DO UPDATE` upsert), so a card's search row is removed by rowid instead of a scan of the UNINDEXED `symbol_id`. A database without the `fts_rowid_keyed` marker is realigned once on open. Rows an older build writes afterwards are still found by a `symbol_id` fallback, and `recover_fts_index()` realigns them. The TypeScript port uses the same marker and layout. The Python port no longer searches this table; it keeps it current for older builds and the TypeScript port sharing the file.
-  - `record_fts USING fts5(project, source_id, title, source_text, card, tokenize='porter unicode61')` — the index Python searches. It covers the full source text as well as the card, and stemming matches word forms (`rotate` / `rotation`). Rows are keyed by `record_fts_ids(id INTEGER PRIMARY KEY, symbol_id UNIQUE)`. SQL triggers on `symbolic_records` and `canonical_records` keep it current, so writes from older builds and the TypeScript port are indexed too. It is built once on open when the `record_fts_version` marker is missing or different.
+  - `record_fts USING fts5(project, source_id, title, source_text, card, tokenize='porter unicode61')` — the index Python searches. It covers the full source text as well as the card, and stemming matches word forms (`rotate` / `rotation`). Rows are keyed by `record_fts_ids(id INTEGER PRIMARY KEY, symbol_id UNIQUE)`. SQL triggers on `symbolic_records` and `canonical_records` keep it current, so writes from older builds and the TypeScript port are indexed too. It is built once on open when the `record_fts_version` marker is missing or different. A record whose source text defines a code name in the query (`def`/`class`/`function`/`const`/... `name`, or `name =` at the start of a line) has its score multiplied by 3, so the defining file ranks above files that only import or call it. The RAM store does the same.
 - Upserts: Strictly `INSERT ... ON CONFLICT(...) DO UPDATE` (never `INSERT OR REPLACE` on FK parent tables).
 - Self-healing: `check_integrity()` runs `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, orphan checks, FTS5 row and content parity, and stale-drift counts; `recover_fts_index()` atomically rebuilds `symbolic_fts` and `record_fts` from authoritative tables.
 
@@ -49,6 +49,12 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
   3. `rsym_store(title, project, source_id, canonical_text, domain="general", tier=None, observations=None, constraints=None, open_tasks=None)`
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`
   5. `rsym_reindex(ref_id, observations=None, constraints=None, open_tasks=None)`
+
+### Filling the `rsym_context` budget
+
+Cards are added in rank order while they fit in `max_tokens`. A card is skipped, rather than repeated, when another card in the answer has exactly the same observations and constraints (typically the same file ingested under two projects). A card also does not repeat a constraint line under OBSERVATIONS.
+
+The budget left after the cards names up to 6 further matches, one line each, under `MORE MATCHES (rsym_expand to read):`. Skipped duplicates appear there marked `(same text as SYM_…)`. The whole answer stays within `max_tokens`. `RSYM_META.moreRefs` lists them (`symbolId`, `sourceId`, optional `note`). They are not counted in `matchedCount` or `symbolRefs`, or in the raw-equivalent baseline.
 
 ### Source-file freshness in `rsym_context`
 

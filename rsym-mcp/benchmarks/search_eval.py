@@ -42,6 +42,10 @@ from rsym_mcp.ingest import ingest_path  # noqa: E402
 SAMPLE_QUESTIONS = Path(__file__).resolve().parent / "search_eval_sample.jsonl"
 SAMPLE_REPO = ROOT / "demo" / "sample_repo"
 SAMPLE_PROJECT = "SAMPLE"
+REPO_QUESTIONS = Path(__file__).resolve().parent / "search_eval_repo.jsonl"
+REPO_PROJECT = "RSYM"
+# The package's own code and docs, minus its tests and the sample repo (ingested as SAMPLE).
+REPO_EXCLUDE = ("tests", "demo/sample_repo", "build", "dist", "*.egg-info", "*.jsonl")
 KINDS = ("keyword", "paraphrase", "identifier")
 
 
@@ -65,6 +69,8 @@ class QuestionResult:
     in_answer: bool  # an expected file is in the rsym_context answer at the default budget
     in_project_answer: bool  # ... when rsym_context is given the question's project
     top: str  # source_id ranked first
+    in_answer_or_ref: bool = False  # ... as a card or a MORE MATCHES reference
+    in_project_answer_or_ref: bool = False
 
 
 @dataclass
@@ -79,6 +85,8 @@ class Summary:
     project_file_hit1: float
     project_file_hit10: float
     in_project_answer: float
+    in_answer_or_ref: float = 0.0
+    in_project_answer_or_ref: float = 0.0
 
 
 @dataclass
@@ -145,6 +153,8 @@ def _summary(rows: list[QuestionResult]) -> Summary:
         project_file_hit1=pct(within(scoped, 1)),
         project_file_hit10=pct(within(scoped, 10)),
         in_project_answer=pct(sum(r.in_project_answer for r in rows)),
+        in_answer_or_ref=pct(sum(r.in_answer_or_ref for r in rows)),
+        in_project_answer_or_ref=pct(sum(r.in_project_answer_or_ref for r in rows)),
     )
 
 
@@ -189,6 +199,10 @@ def evaluate(storage: SqliteStorageAdapter, questions: list[Question]) -> Search
                 in_answer=any(file_of(r.source_id) in files for r in answer.symbol_refs),
                 in_project_answer=any(file_of(r.source_id) in files for r in project_answer.symbol_refs),
                 top=hits[0][0].source_id if hits else "",
+                in_answer_or_ref=any(file_of(r.source_id) in files for r in [*answer.symbol_refs, *answer.more_refs]),
+                in_project_answer_or_ref=any(
+                    file_of(r.source_id) in files for r in [*project_answer.symbol_refs, *project_answer.more_refs]
+                ),
             )
         )
 
@@ -224,6 +238,19 @@ def evaluate_database(db_path: str | Path, questions: list[Question]) -> SearchE
             storage.close()
 
 
+def evaluate_repo() -> SearchEvalReport:
+    """Evaluate questions about this package on its own code and docs (with the sample repo as a second project)."""
+    with tempfile.TemporaryDirectory(prefix="rsym-search-eval-") as tmp:
+        storage = SqliteStorageAdapter(Path(tmp) / "repo.sqlite")
+        try:
+            engine = RsymEngine(storage=storage)
+            ingest_path(engine, ROOT, project=REPO_PROJECT, exclude=list(REPO_EXCLUDE))
+            ingest_path(engine, SAMPLE_REPO, project=SAMPLE_PROJECT)
+            return evaluate(storage, load_questions(REPO_QUESTIONS))
+        finally:
+            storage.close()
+
+
 def evaluate_sample() -> SearchEvalReport:
     """Evaluate the bundled questions on the bundled demo repository."""
     with tempfile.TemporaryDirectory(prefix="rsym-search-eval-") as tmp:
@@ -240,13 +267,14 @@ def format_report(report: SearchEvalReport, *, misses: bool = False, before: dic
         f"Search evaluation: {report.overall.questions} questions, {report.records} records, "
         f"rsym_context median {report.context_median_ms} ms / p95 {report.context_p95_ms} ms",
         "",
-        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st with project set | top 10 with project | In answer with project |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Questions | n | Right file 1st | in top 3 | in top 10 | MRR | Exact record 1st | In default answer | 1st with project set | top 10 with project | In answer with project | ... or referenced | ... or referenced, with project |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, s in [("all", report.overall), *report.by_kind.items()]:
         lines.append(
             f"| {label} | {s.questions} | {s.file_hit1}% | {s.file_hit3}% | {s.file_hit10}% | {s.file_mrr} | "
-            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% | {s.in_project_answer}% |"
+            f"{s.record_hit1}% | {s.in_answer}% | {s.project_file_hit1}% | {s.project_file_hit10}% | {s.in_project_answer}% | "
+            f"{s.in_answer_or_ref}% | {s.in_project_answer_or_ref}% |"
         )
     if before is not None:
         old, new = before["overall"], asdict(report.overall)
@@ -272,6 +300,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Measure how well rsym search ranks the right record.")
     ap.add_argument("--db", help="memory database to evaluate (a copy is used); needs --questions")
     ap.add_argument("--questions", help="questions file (JSON lines)")
+    ap.add_argument(
+        "--suite",
+        choices=("sample", "repo"),
+        default="sample",
+        help="bundled questions when --db is not given: sample (12, demo repo) or repo (36, this package's own code and docs)",
+    )
     ap.add_argument("--misses", action="store_true", help="list every question whose file is not ranked first")
     ap.add_argument("--out", help="write the full report as JSON")
     ap.add_argument("--compare", help="earlier --out file to compare with")
@@ -280,7 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--db and --questions go together")
 
     try:
-        report = evaluate_database(args.db, load_questions(args.questions)) if args.db else evaluate_sample()
+        if args.db:
+            report = evaluate_database(args.db, load_questions(args.questions))
+        else:
+            report = evaluate_repo() if args.suite == "repo" else evaluate_sample()
         before = json.loads(Path(args.compare).read_text(encoding="utf-8")) if args.compare else None
     except (OSError, ValueError, KeyError) as err:
         print(f"[search-eval] {err}", file=sys.stderr)

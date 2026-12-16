@@ -53,7 +53,7 @@ class TestReductionMetric(unittest.TestCase):
 
     def _seed_related(self) -> None:
         for n, src in ((1, "quasar/a.md"), (2, "quasar/b.md")):
-            _store(self.eng, f"Quasar note {n}", src, _large_text("quasarflux", 40))
+            _store(self.eng, f"Quasar note {n}", src, f"Quasar note {n} covers the {src} rollout.\n" + _large_text("quasarflux", 40))
 
     def test_baseline_is_only_returned_records(self) -> None:
         self._seed_related()

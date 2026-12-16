@@ -25,8 +25,8 @@ jobs:
       run:
         working-directory: rsym-mcp
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
@@ -37,6 +37,7 @@ jobs:
       - run: python benchmarks/compare_memory.py
       - run: python benchmarks/public_benchmarks.py --suite all
       - run: python benchmarks/search_eval.py
+      - run: python benchmarks/search_eval.py --suite repo
       - run: python benchmarks/economics.py
       - run: python benchmarks/eval_llm.py --provider dry-run
       - run: python demo/run_demo.py

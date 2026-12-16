@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .hashing import tokenize_query_terms
+from .hashing import DEFINITION_BOOST, defines_identifier, query_identifiers, tokenize_query_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 
@@ -85,6 +85,7 @@ class VolatileRamStorageAdapter:
         self, query: str, limit: int = 24, project: str | None = None
     ) -> list[tuple[SymbolicRecord, float]]:
         query_terms = tokenize_query_terms(query)
+        names = query_identifiers(query)
         lower_query = query.lower()
         results: list[tuple[SymbolicRecord, float]] = []
 
@@ -117,6 +118,8 @@ class VolatileRamStorageAdapter:
                     elif any(t.startswith(qt) or qt.startswith(t) for t in sym.index_terms):
                         score += 1.0
 
+            if score > 0 and names and defines_identifier(can.canonical_text, names):
+                score *= DEFINITION_BOOST
             if score > 0:
                 results.append((sym, score))
 

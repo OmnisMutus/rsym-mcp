@@ -193,6 +193,7 @@ class RsymContextRef:
     auto_expanded: bool
     validation: ValidationReport
     evidence: str | None = None
+    note: str = ""  # for more_refs: e.g. "same text as SYM_X"
 
 
 @dataclass
@@ -212,6 +213,9 @@ class RsymContextResult:
     stale_drift_count: int
     auto_expanded_count: int
     constraints_omitted: int = 0  # found in the source but not on the returned cards
+    # Further matches named on one line each (no card) in the budget left after the cards,
+    # including cards whose text is the same as a card already shown. Not in symbol_refs.
+    more_refs: list[RsymContextRef] = field(default_factory=list)
 
 
 @dataclass

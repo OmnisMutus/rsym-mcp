@@ -483,15 +483,36 @@ export class SqliteStorageAdapter implements StorageAdapter {
   }
 
   /**
+   * First line of PRAGMA integrity_check, run on a new connection. A connection that has run the
+   * check before can call an FTS5 table malformed after another program writes to the file,
+   * although the file is fine. A new connection reads the file as it is.
+   */
+  private sqliteIntegrity(): string {
+    const first = (db: DatabaseSync): string => {
+      const row = db.prepare('PRAGMA integrity_check;').get() as Record<string, string> | undefined;
+      return row ? String(Object.values(row)[0]) : 'unknown';
+    };
+    const main = (this.db.prepare('PRAGMA database_list;').all() as Array<{ name: string; file: string }>).find(
+      (r) => r.name === 'main',
+    );
+    if (!main?.file) return first(this.db); // in-memory: no other connection can see it
+    const timeout = Number(Object.values(this.db.prepare('PRAGMA busy_timeout;').get() as Record<string, number>)[0]);
+    const conn = new DatabaseSync(main.file);
+    try {
+      conn.exec(`PRAGMA busy_timeout = ${Math.trunc(timeout) || 5000};`);
+      return first(conn);
+    } finally {
+      conn.close();
+    }
+  }
+
+  /**
    * Verifies PRAGMA integrity_check, foreign-key consistency, orphan symbolic rows,
    * and exact FTS5 row parity against symbolic_records. Also counts STALE_DRIFT cards.
    */
   checkIntegrity(): StorageIntegrityReport {
     const issues: string[] = [];
-    const integrityRow = this.db.prepare('PRAGMA integrity_check;').get() as
-      | Record<string, string>
-      | undefined;
-    const sqliteIntegrity = integrityRow ? String(Object.values(integrityRow)[0]) : 'unknown';
+    const sqliteIntegrity = this.sqliteIntegrity();
     if (sqliteIntegrity !== 'ok') {
       issues.push(`PRAGMA integrity_check reported: ${sqliteIntegrity}`);
     }

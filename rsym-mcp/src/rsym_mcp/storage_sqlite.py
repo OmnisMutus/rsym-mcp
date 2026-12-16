@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from typing import Callable, Literal, TypeVar
 
-from .hashing import tokenize_query_terms
+from .hashing import DEFINITION_BOOST, defines_identifier, query_identifiers, tokenize_query_terms
 from .types import CanonicalRecord, SourceFile, StorageIntegrityReport, SymbolicRecord, UsageRow
 
 SQLITE_SCHEMA_VERSION = 3
@@ -682,10 +682,23 @@ class SqliteStorageAdapter:
                 (fts_query, project, max(limit, 32)),
             ).fetchall()
 
+        names = query_identifiers(query)
+        defining: set[str] = set()
+        if names and rows:
+            # A file that defines a name the query asks about outranks the files that only use it.
+            ids = [r["canonical_id"] for r in rows]
+            with self._lock:
+                texts = self._conn.execute(
+                    f"SELECT id, canonical_text FROM canonical_records WHERE id IN ({','.join('?' * len(ids))})", ids
+                ).fetchall()
+            defining = {t["id"] for t in texts if defines_identifier(t["canonical_text"], names)}
+
         scored: list[tuple[SymbolicRecord, float]] = []
         for r in rows:
             sym = self._row_to_symbolic(r)
             score = max(0.1, float(r["rank_score"] or 1.0))
+            if sym.canonical_id in defining:
+                score *= DEFINITION_BOOST
             src_lower = sym.source_id.lower()
             sym_lower = sym.symbol_id.lower()
             if (len(src_lower) >= 4 and src_lower in lower_query) or (
