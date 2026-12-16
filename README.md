@@ -108,6 +108,18 @@ If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-
 - **Searching can write.** When `rsym_context` finds a card whose source file changed, it re-reads that file from the path it was ingested from and updates its records (at most 5 files per call). Set `RSYM_AUTO_REFRESH=0` to only flag changed files.
 - **The optional HTTP server** (`rsym-mcp --transport http`) binds to `127.0.0.1`, supports Bearer auth via `RSYM_HTTP_TOKEN` (timing-safe comparison), caps request bodies at 1 MiB, and sends CORS headers only for allowlisted origins. It reads and writes the same memory file as the stdio server, so set a token before exposing it beyond your machine.
 
+## Keeping the file small
+
+Every card rewrite leaves pieces of the search index behind. An ingest that changes records merges them once the index has doubled in size since the last merge. To also give the free space back to the disk:
+
+```bash
+rsym-mcp --compact            # or --db path/to/memory.db
+```
+
+On a 5,000-record memory this took about 5 seconds and shrank the file from 218 MB to 150 MB. Other servers using the file wait while it runs.
+
+Each Claude session starts its own server on the same file. Reads run side by side, but writes take turns, so a long write (a big ingest, or a compaction) makes other servers' writes wait for up to 60 seconds before they give up.
+
 ## When not to use it
 
 It isn't always a win. From the package's own measurements ([details](./rsym-mcp/README.md)):
