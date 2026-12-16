@@ -44,17 +44,24 @@ python benchmarks/eval_llm.py --provider gemini    --model gemini-2.5-flash    -
 
 # 7. Search quality: is the right record ranked first?
 python benchmarks/search_eval.py                       # bundled 12-question sample (smoke check)
+python benchmarks/search_eval.py --suite repo --misses # 36 questions about this package's own code and docs
 python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions.jsonl --misses --out before.json
 python benchmarks/search_eval.py --db ~/.rsym/memory.db --questions my_questions.jsonl --compare before.json
 ```
 
-The bundled sample covers one six-file repository, so it only catches breakage. To judge a ranking change, write 50 or more questions about your own projects (format in the script's docstring) and compare before and after. The database is copied first and never changed. Keep question files about private projects out of the repository.
+The bundled sample covers one six-file repository, so it only catches breakage. The `repo` suite asks 36 questions (12 keyword, 12 reworded, 12 identifier) about this package itself: its code, docs, benchmarks and examples (tests excluded), with the sample repository as a second project. Anyone can rerun it, but it is still small, and its scores move as the code changes. Right file first 69%, top 10 94%, in the default answer 75%. Reworded questions: first 33%, top 10 83%. Identifiers: first 100% (42% before the file that defines a name was ranked above the files that use it).
+
+To judge a ranking change, write 50 or more questions about your own projects (format in the script's docstring) and compare before and after. The database is copied first and never changed. Keep question files about private projects out of the repository.
 
 ---
 
 ## 3. Known Limitations & Honest Failure Modes
 
-- **Lexical vs. semantic recall**: Default zero-dependency retrieval uses SQLite FTS5 BM25 + exact `source_id`/`symbol_id` boosting. Pure synonym queries with zero lexical overlap can miss unless paired with query expansion or an optional embedding reranker.
+- **Lexical vs. semantic recall**: Default zero-dependency retrieval uses SQLite FTS5 BM25 + exact `source_id`/`symbol_id` boosting. Pure synonym queries with zero lexical overlap can miss. Two standard-library query expansions were tried on a 50-question private set (December 2026) and both made ranking worse, so neither shipped:
+  - Adding frequent words from the top results (pseudo-relevance feedback): right file first fell from 64% to 50–62% across 12 settings, and reworded questions did not improve.
+  - Adding words that often appear in the same records as the query's words: right file first fell from 64% to 24–36%.
+
+  Reworded questions likely need embeddings.
 - **Tiny static corpora (`<= 1,500 tokens`)**: Under 90% static prompt caching, symbolic framing overhead (~310 tok/card) costs more than cached full-context. Use `auto_expand_if_under_tokens` or plain full-context for tiny immutable docs.
 - **High-expand loops (`>= 80–100%` expand rate)**: Line-by-line editing loops that invoke `rsym_expand` on nearly every turn incur extra round-trip latency and narrow the token advantage.
 - **Regex constraint extraction boundaries**: `DeterministicExtractor` catches explicit policy/guardrail lines (`CONSTRAINT:`, `SECURITY CONSTRAINT:`, `INVARIANT:`, `NEVER`, `MUST NOT`, etc.) without false positives on quantum `NOT`/`CNOT` prose, while subtle implicit constraints phrased without directive language benefit from `OllamaExtractor` or caller-supplied `constraints`.

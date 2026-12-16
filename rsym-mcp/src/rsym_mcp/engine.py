@@ -41,6 +41,9 @@ from .types import (
 SENSITIVE_DOMAINS = frozenset({"biometric", "keystroke", "pointer", "ephemeral"})
 
 
+MAX_MORE_MATCHES = 6  # one-line references after the cards, budget permitting
+
+
 def _project_key(label: str | None) -> str | None:
     """The stored form of a project label ("my repo" -> "MY_REPO"); None when there is no label."""
     return "_".join(label.strip().upper().split()) or None if label else None
@@ -513,9 +516,19 @@ class RsymEngine:
         omitted_constraints = 0
         stale_drift_count = 0
         auto_expanded_count = 0
+        shown_text: dict[tuple[tuple[str, ...], tuple[str, ...]], str] = {}  # card text -> symbol_id shown
+        more: list[tuple[SymbolicRecord, CanonicalRecord, float, str]] = []  # rank order, with a note
 
         for sym, can, score in scored:
+            text_key = (tuple(sym.observations), tuple(sym.constraints))
+            if (sym.observations or sym.constraints) and text_key in shown_text:
+                # The same file ingested under two projects: name it instead of repeating the card.
+                more.append((sym, can, score, f"same text as {shown_text[text_key]}"))
+                continue
             validation = validate_symbolic_against_canonical(sym, can)
+            # A line shown under CONSTRAINT need not be repeated under OBSERVATIONS.
+            shown_constraints = set(sym.constraints) if include_constraints else set()
+            observations = [o for o in sym.observations if o not in shown_constraints]
             if validation.status == "STALE_DRIFT":
                 stale_drift_count += 1
 
@@ -537,7 +550,7 @@ class RsymEngine:
                         render_structured_symbolic_block(
                             symbol_id=sym.symbol_id,
                             header_fields=sym.header_fields,
-                            observations=sym.observations,
+                            observations=observations,
                             constraints=sym.constraints,
                             open_tasks=sym.open_tasks,
                             source_id=sym.source_id,
@@ -555,7 +568,7 @@ class RsymEngine:
                 block = render_structured_symbolic_block(
                     symbol_id=sym.symbol_id,
                     header_fields=sym.header_fields,
-                    observations=sym.observations,
+                    observations=observations,
                     constraints=sym.constraints,
                     open_tasks=sym.open_tasks,
                     source_id=sym.source_id,
@@ -566,11 +579,13 @@ class RsymEngine:
 
             block_tokens = estimate_bpe_tokens(block).tokens
             if selected_blocks and running_tokens + block_tokens > max_tokens:
+                more.append((sym, can, score, ""))
                 continue
 
             if should_auto_expand:
                 auto_expanded_count += 1
 
+            shown_text[text_key] = sym.symbol_id
             selected_blocks.append(block)
             returned_canonical.append(can)
             symbol_refs.append(
@@ -597,6 +612,43 @@ class RsymEngine:
                 preserved_constraints += omitted
             else:
                 omitted_constraints += omitted
+
+        # Budget left after the cards: name further matches on one line each, so an answer
+        # with room for two cards can still point at the right file.
+        more_refs: list[RsymContextRef] = []
+        if selected_blocks and more:
+            header = "MORE MATCHES (rsym_expand to read):"
+            used = estimate_bpe_tokens("\n\n---\n\n".join([*selected_blocks, header])).tokens
+            lines: list[str] = []
+            for sym, can, score, note in more:
+                if len(lines) >= MAX_MORE_MATCHES:
+                    break
+                line = f"  {sym.symbol_id}  {can.source_id}" + (f"  ({note})" if note else "")
+                line_tokens = estimate_bpe_tokens(line).tokens
+                if used + line_tokens > max_tokens:
+                    continue
+                used += line_tokens
+                lines.append(line)
+                more_refs.append(
+                    RsymContextRef(
+                        symbol_id=sym.symbol_id,
+                        canonical_id=can.id,
+                        source_id=can.source_id,
+                        project=sym.project,
+                        tier=can.tier,
+                        score=score,
+                        auto_expanded=False,
+                        validation=validate_symbolic_against_canonical(sym, can),
+                        evidence=can.metadata.get("EVIDENCE"),
+                        note=note,
+                    )
+                )
+            # Token estimates of parts don't add up exactly; trim until the whole answer fits.
+            while lines and estimate_bpe_tokens("\n\n---\n\n".join([*selected_blocks, header, *lines])).tokens > max_tokens:
+                lines.pop()
+                more_refs.pop()
+            if lines:
+                selected_blocks.append("\n".join([header, *lines]))
 
         if selected_blocks:
             context_payload = "\n\n---\n\n".join(selected_blocks)
@@ -645,6 +697,7 @@ class RsymEngine:
             constraints_omitted=omitted_constraints,
             stale_drift_count=stale_drift_count,
             auto_expanded_count=auto_expanded_count,
+            more_refs=more_refs,
         )
 
     def expand(self, ref_id: str) -> RsymExpandResult:
