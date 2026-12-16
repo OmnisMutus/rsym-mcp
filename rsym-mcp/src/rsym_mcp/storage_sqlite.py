@@ -218,9 +218,14 @@ class SqliteStorageAdapter:
                      client TEXT NOT NULL,
                      served_tokens INTEGER NOT NULL,
                      raw_equivalent_tokens INTEGER NOT NULL,
-                     records INTEGER NOT NULL
+                     records INTEGER NOT NULL,
+                     conservative_raw_tokens INTEGER
                    )"""
             )
+            usage_columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(usage_log)")}
+            if "conservative_raw_tokens" not in usage_columns:
+                # Nullable, so older builds' inserts (which name their columns) keep working.
+                self._conn.execute("ALTER TABLE usage_log ADD COLUMN conservative_raw_tokens INTEGER")
             self._conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_log_ts ON usage_log(ts_iso)")
             current_version = int(self._get_meta("schema_version") or "1")
             if current_version < 2:
@@ -325,9 +330,19 @@ class SqliteStorageAdapter:
     def append_usage(self, row: UsageRow) -> None:
         def _tx() -> None:
             self._conn.execute(
-                """INSERT INTO usage_log (ts_iso, tool, project, client, served_tokens, raw_equivalent_tokens, records)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (row.ts_iso, row.tool, row.project, row.client, row.served_tokens, row.raw_equivalent_tokens, row.records),
+                """INSERT INTO usage_log (ts_iso, tool, project, client, served_tokens, raw_equivalent_tokens, records,
+                                         conservative_raw_tokens)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    row.ts_iso,
+                    row.tool,
+                    row.project,
+                    row.client,
+                    row.served_tokens,
+                    row.raw_equivalent_tokens,
+                    row.records,
+                    row.conservative_raw_tokens,
+                ),
             )
 
         self._run_in_tx(_tx)
@@ -347,6 +362,9 @@ class SqliteStorageAdapter:
                     served_tokens=int(r["served_tokens"]),
                     raw_equivalent_tokens=int(r["raw_equivalent_tokens"]),
                     records=int(r["records"]),
+                    conservative_raw_tokens=(
+                        None if r["conservative_raw_tokens"] is None else int(r["conservative_raw_tokens"])
+                    ),
                 )
                 for r in cur.fetchall()
             ]

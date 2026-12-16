@@ -51,7 +51,10 @@ def build_reminder(engine: RsymEngine, freshness: bool = True) -> str:
     rows = engine.list_usage(since)
     if rows:
         s = _usage_stats(rows)
-        ratio = f" ({s['ratio']}x, upper bound)" if s["ratio"] is not None else " (upper bound)"
+        ratio = f" ({s['ratio']}x, upper bound" if s["ratio"] is not None else " (upper bound"
+        if s["conservativeRatio"] is not None:
+            ratio += f"; {s['conservativeRatio']}x counting one file per answer"
+        ratio += ")"
         lines.append(
             f"Last {USAGE_DAYS} days: {s['calls']} calls, served {s['servedTokens']} tokens "
             f"vs {s['rawEquivalentTokens']} raw-equivalent{ratio}."

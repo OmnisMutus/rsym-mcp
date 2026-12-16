@@ -255,7 +255,8 @@ def _opt_str_list(value: Any) -> list[str] | None:
 
 _CAVEAT = (
     "raw-equivalent = source text of the records each answer covered; an agent might not have read all of it, "
-    "so this is an upper bound on savings."
+    "so ratio is an upper bound on savings. low ratio counts one record per answer instead (the top search result; "
+    "for a brief, one average record): a conservative estimate, over the calls logged since it was recorded."
 )
 
 
@@ -278,6 +279,7 @@ def _log_usage(engine: RsymEngine, tool_name: str, result: dict[str, Any], usage
                 served_tokens=estimate_bpe_tokens(text).tokens,
                 raw_equivalent_tokens=int(usage.get("raw", 0)),
                 records=int(usage.get("records", 0)),
+                conservative_raw_tokens=int(usage["low"]) if "low" in usage else None,
             )
         )
     except Exception:
@@ -298,12 +300,20 @@ def _since_iso(value: Any) -> str | None:
 def _usage_stats(rows: list[UsageRow]) -> dict[str, Any]:
     served = sum(r.served_tokens for r in rows)
     raw = sum(r.raw_equivalent_tokens for r in rows)
+    # The conservative figure only covers calls logged since it was recorded.
+    known = [r for r in rows if r.conservative_raw_tokens is not None]
+    known_served = sum(r.served_tokens for r in known)
+    low = sum(r.conservative_raw_tokens or 0 for r in known)
     return {
         "calls": len(rows),
         "servedTokens": served,
         "rawEquivalentTokens": raw,
         "savedTokens": raw - served,
         "ratio": round(raw / served, 1) if served else None,
+        "conservativeCalls": len(known),
+        "conservativeRawTokens": low,
+        "conservativeSavedTokens": low - known_served,
+        "conservativeRatio": round(low / known_served, 1) if known_served else None,
     }
 
 
@@ -330,10 +340,14 @@ def _usage_report(engine: RsymEngine, args: dict[str, Any]) -> dict[str, Any]:
 
     def line(label: str, s: dict[str, Any]) -> str:
         ratio = "n/a" if s["ratio"] is None else f"{s['ratio']}x"
-        return f"{label:<24} {s['calls']:>6} {s['servedTokens']:>10} {s['rawEquivalentTokens']:>10} {s['savedTokens']:>10} {ratio:>8}"
+        low = "n/a" if s["conservativeRatio"] is None else f"{s['conservativeRatio']}x"
+        return (
+            f"{label:<24} {s['calls']:>6} {s['servedTokens']:>10} {s['rawEquivalentTokens']:>10} {s['savedTokens']:>10} "
+            f"{ratio:>8} {low:>9}"
+        )
 
     text = "\n".join(
-        [f"# RSYM_USAGE (by {group_by}{', since ' + since if since else ''})", f"{group_by:<24} {'calls':>6} {'served':>10} {'raw-equiv':>10} {'saved':>10} {'ratio':>8}"]
+        [f"# RSYM_USAGE (by {group_by}{', since ' + since if since else ''})", f"{group_by:<24} {'calls':>6} {'served':>10} {'raw-equiv':>10} {'saved':>10} {'ratio':>8} {'low ratio':>9}"]
         + [line(str(g["group"]), g) for g in groups]
         + [line("TOTAL", totals), _CAVEAT]
     )
@@ -418,13 +432,15 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         # Raw-equivalent = source text of the records this answer returned. Not
         # res.canonical_tokens: that covers every record in memory, not the matches.
         raw = sum(estimate_bpe_tokens(c.canonical_text).tokens for c in cans.values())
-        usage.update(project=project, raw=raw, records=res.matched_count)
+        top = cans.get(res.symbol_refs[0].symbol_id) if res.symbol_refs else None
+        low = estimate_bpe_tokens(top.canonical_text).tokens if top is not None else 0  # the top result only
+        usage.update(project=project, raw=raw, low=low, records=res.matched_count)
         payload = "\n".join(notices + [res.context_payload]) if notices else res.context_payload
         return {"content": [{"type": "text", "text": f"{payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]}
 
     if tool_name == "rsym_projects":
         projects = _project_summaries(engine)
-        usage.update(raw=0, records=len(projects))  # pure overhead: counts against the savings
+        usage.update(raw=0, low=0, records=len(projects))  # pure overhead: counts against the savings
         return {"content": [{"type": "text", "text": json.dumps(projects, indent=2)}], "structuredContent": {"projects": projects}}
 
     if tool_name == "rsym_index":
@@ -433,17 +449,20 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         if args.get("format") == "json":
             cards = _index_cards(engine, project, source_prefix)
             scoped = engine.index(project=project, source_prefix=source_prefix)
+            scoped_raw = sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in scoped)
             usage.update(
                 label="rsym_index:json",  # UI data (Workbench tab), kept apart from agent reads
                 project=project,
-                raw=sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in scoped),
+                raw=scoped_raw,
+                low=scoped_raw // len(scoped) if scoped else 0,
                 records=len(scoped),
             )
             return {"content": [{"type": "text", "text": json.dumps(cards, ensure_ascii=False)}], "structuredContent": {"cards": cards}}
         text, raw_tokens, n_records = render_brief(
             engine, project=project, source_prefix=source_prefix, max_tokens=int(args.get("max_tokens") or 2000)
         )
-        usage.update(project=project, raw=raw_tokens, records=n_records)
+        # Conservative: one average-sized record of those the brief covers.
+        usage.update(project=project, raw=raw_tokens, low=raw_tokens // n_records if n_records else 0, records=n_records)
         return {"content": [{"type": "text", "text": text}]}
 
     if tool_name == "rsym_ingest":
@@ -480,7 +499,8 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
             if record_freshness(engine, res.canonical) in (STALE, MISSING)
             else []
         )
-        usage.update(project=res.canonical.project, raw=estimate_bpe_tokens(res.canonical.canonical_text).tokens, records=1)
+        expanded = estimate_bpe_tokens(res.canonical.canonical_text).tokens
+        usage.update(project=res.canonical.project, raw=expanded, low=expanded, records=1)
         text = "\n".join(
             warning
             + [

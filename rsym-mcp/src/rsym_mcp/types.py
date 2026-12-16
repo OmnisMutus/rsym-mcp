@@ -45,6 +45,9 @@ class UsageRow:
     served_tokens: int
     raw_equivalent_tokens: int
     records: int
+    # Conservative raw-equivalent: one file per answer (the top result; for a brief, one average file).
+    # None for rows logged before it was recorded.
+    conservative_raw_tokens: int | None = None
 
 
 @dataclass
