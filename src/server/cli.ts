@@ -51,6 +51,7 @@ async function main(): Promise<void> {
   process.stderr.write(
     `[rsym-mcp] Ready on stdio (storage=${primaryStorage.kind}${storageMode === 'sqlite' ? ` db=${dbPath}` : ''}, volatile_ram=enabled, extractor=${extractor.name})\n`
   );
+  process.stderr.write('[rsym-mcp] This TypeScript server is deprecated; use the Python package (pip install rsym-mcp).\n');
 }
 
 main().catch((err) => {
