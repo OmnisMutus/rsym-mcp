@@ -91,7 +91,7 @@ If `rsym-mcp` isn't on that client's PATH, use `"command": "python", "args": ["-
 |---|---|
 | `rsym_ingest` | Read a file or folder into memory (one record per file; long files split at headings). Re-runs skip unchanged files. |
 | `rsym_index` | The brief for a project or file: every record's card. A `STALE`/`MISSING` line means the source changed or vanished since ingest. |
-| `rsym_context` | Search memory, or just one `project`, and return compact cards within a token budget. Changed source files are re-ingested first; any it could not refresh are named. |
+| `rsym_context` | Search memory, or just one `project`, and return compact cards within a token budget, plus one-line references to further matches if there is room. Changed source files are re-ingested first; any it could not refresh are named. |
 | `rsym_expand` | Recover the exact original text of one record, with live SHA-256 verification. Warns first if the source file changed. |
 | `rsym_projects` | List projects with record, file, stale and missing counts. |
 | `rsym_store` | Store a note or decision directly (not from a file). |
@@ -133,6 +133,8 @@ It isn't always a win. From the package's own measurements ([details](./rsym-mcp
 ## Legacy TypeScript server
 
 The TypeScript server at the repo root (`src/`, Node.js 22.5+) implements the five original tools (`rsym_context`, `rsym_expand`, `rsym_store`, `rsym_update_canonical`, `rsym_reindex`). It lacks `rsym_ingest`/`rsym_index`, source freshness tracking, the usage log, the reminder and the broader secret-scrub patterns. New users should use the Python package.
+
+**It is deprecated.** It gets no new features, only fixes that keep it safe to run against a database the Python package also uses. Its search does not use the Python package's `record_fts` index, but its writes are still indexed there, because SQL triggers keep that index current.
 
 ```bash
 npm install && npm run build && npm test
