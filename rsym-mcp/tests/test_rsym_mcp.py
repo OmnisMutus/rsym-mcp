@@ -410,6 +410,8 @@ class TestRsymMcpCore(unittest.TestCase):
             requests = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+                {"jsonrpc": "2.0", "method": "notifications/something_new"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
                 {
                     "jsonrpc": "2.0",
@@ -441,7 +443,7 @@ class TestRsymMcpCore(unittest.TestCase):
             serve_stdio(eng, in_stream=in_stream, out_stream=out_stream)
 
             lines = [json.loads(line) for line in out_stream.getvalue().splitlines() if line.strip()]
-            self.assertEqual(len(lines), 4)  # notification yields no response
+            self.assertEqual(len(lines), 4)  # notifications yield no response
             self.assertEqual(lines[0]["id"], 1)
             self.assertEqual(len(lines[1]["result"]["tools"]), 9)
             store_payload = json.loads(lines[2]["result"]["content"][0]["text"])
@@ -449,7 +451,7 @@ class TestRsymMcpCore(unittest.TestCase):
             self.assertEqual(store_payload["validation"], "VERIFIED")
             ctx_text = lines[3]["result"]["content"][0]["text"]
             self.assertIn("Never emit non-JSON logs", ctx_text)
-            self.assertIn('"matchedCount": 1', ctx_text)
+            self.assertEqual(lines[3]["result"]["_meta"]["rsym-mcp/context"]["matchedCount"], 1)
         finally:
             ram.close()
 
@@ -561,7 +563,7 @@ class TestRsymMcpCore(unittest.TestCase):
                 )
                 ctx_text = ctx_res["result"]["content"][0]["text"]  # type: ignore[index]
                 self.assertIn("STALE_DRIFT", ctx_text)
-                self.assertIn('"staleDriftCount": 1', ctx_text)
+                self.assertEqual(ctx_res["result"]["_meta"]["rsym-mcp/context"]["staleDriftCount"], 1)  # type: ignore[index]
 
                 reidx_res = _rpc(15, "tools/call", {"name": "rsym_reindex", "arguments": {"ref_id": sym_id}})
                 reidx_data = json.loads(reidx_res["result"]["content"][0]["text"])  # type: ignore[index]

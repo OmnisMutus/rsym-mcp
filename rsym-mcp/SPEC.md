@@ -58,7 +58,11 @@ Search matches words, not meaning. The caller, usually a language model, can pas
 
 Cards are added in rank order while they fit in `max_tokens`. A card is skipped, rather than repeated, when another card in the answer has exactly the same observations and constraints (typically the same file ingested under two projects). A card also does not repeat a constraint line under OBSERVATIONS.
 
-The budget left after the cards names up to 6 further matches, one line each, under `MORE MATCHES (rsym_expand to read):`. Skipped duplicates appear there marked `(same text as SYM_…)`. The whole answer stays within `max_tokens`. `RSYM_META.moreRefs` lists them (`symbolId`, `sourceId`, optional `note`). They are not counted in `matchedCount` or `symbolRefs`, or in the raw-equivalent baseline.
+The budget left after the cards names up to 6 further matches, one line each, under `MORE MATCHES (rsym_expand to read):`. Skipped duplicates appear there marked `(same text as SYM_…)`. The cards and these lines stay within `max_tokens`, except that the top card is always shown, even if it is larger. REFRESHED, STALE and MISSING lines come on top. `moreRefs` in the result's `_meta` lists them (`symbolId`, `sourceId`, optional `note`). They are not counted in `matchedCount` or `symbolRefs`, or in the raw-equivalent baseline.
+
+### Result details (`_meta`)
+
+Counts and per-card details (`matchedCount`, `symbolRefs`, `moreRefs`, `reductionPct`, `constraintsOmitted`, file lists and so on) are in the tool result under `_meta["rsym-mcp/context"]`, for programs. They are not in the text, so they cost the model nothing. Up to 0.5.0 they were appended to the text as a `# RSYM_META` JSON block.
 
 ### Briefs (`rsym_index`)
 
@@ -79,7 +83,7 @@ Before answering, `rsym_context` checks the source files of the cards it returns
 - A changed file is re-ingested in place, under the project, path and evidence class it was ingested with and the default section size. Records for parts the file no longer has are deleted. The search then runs again, and the answer starts with `REFRESHED: ... <files>`.
 - At most 5 files are refreshed per call, and none are started after 2 seconds. A changed file that is not refreshed is named on a `STALE:` line with the reason: over the limit, unreadable or binary now, too large, refresh off, or found only after the re-ranking.
 - A file that no longer exists is named on a `MISSING:` line. Its records are kept.
-- `RSYM_META` adds `freshness` to each `symbolRefs` entry (`fresh`, `refreshed`, `stale`, `missing`, `untracked`), plus `refreshedFiles`, `staleFiles` (`{file, reason}`) and `missingFiles`.
+- The result's `_meta` adds `freshness` to each `symbolRefs` entry (`fresh`, `refreshed`, `stale`, `missing`, `untracked`), plus `refreshedFiles`, `staleFiles` (`{file, reason}`) and `missingFiles`.
 - `RSYM_AUTO_REFRESH=0` turns refreshing off; changed files are then only flagged. The HTTP transport refreshes only when path ingest is allowed (`RSYM_HTTP_ALLOW_INGEST=1`).
 
 ### Transports

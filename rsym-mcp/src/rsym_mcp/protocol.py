@@ -26,6 +26,8 @@ SERVER_NAME = "rsym-mcp"
 SERVER_VERSION = "0.5.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
+CONTEXT_META_KEY = "rsym-mcp/context"  # key of the details in an rsym_context result's _meta
+
 _GROUP_BY = ("tool", "project", "client", "day")
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -474,7 +476,9 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         low = estimate_bpe_tokens(top.canonical_text).tokens if top is not None else 0  # the top result only
         usage.update(project=project, raw=raw, low=low, records=res.matched_count)
         payload = "\n".join(notices + [res.context_payload]) if notices else res.context_payload
-        return {"content": [{"type": "text", "text": f"{payload}\n\n# RSYM_META\n{json.dumps(meta, indent=2)}"}]}
+        # Details for programs go in _meta, which clients don't put in front of the model. Everything
+        # the model needs to act on (stale files, drift, omitted constraints) is in the text.
+        return {"content": [{"type": "text", "text": payload}], "_meta": {CONTEXT_META_KEY: meta}}
 
     if tool_name == "rsym_projects":
         projects = _project_summaries(engine)
@@ -681,7 +685,8 @@ def handle_jsonrpc_message(engine: RsymEngine, rpc: dict[str, Any]) -> tuple[int
     method = rpc["method"]
     req_id = rpc.get("id")
 
-    if method == "notifications/initialized":
+    if "id" not in rpc:
+        # A notification (initialized, cancelled, ...) never gets a reply, not even an error.
         return (202, None)
 
     if method == "initialize":

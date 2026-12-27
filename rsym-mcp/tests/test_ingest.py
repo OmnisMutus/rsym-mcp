@@ -233,7 +233,7 @@ class TestEvidenceField(unittest.TestCase):
         ctx = dispatch_tool_call(self.engine, "rsym_context", {"query": "padding buckets"})
         text = ctx["content"][0]["text"]
         self.assertIn("EVIDENCE: simulated", text)
-        meta = json.loads(text.split("# RSYM_META\n", 1)[1])
+        meta = ctx["_meta"]["rsym-mcp/context"]
         self.assertEqual(meta["symbolRefs"][0]["evidence"], "simulated")
 
         bad = dispatch_tool_call(

@@ -4,8 +4,7 @@ What is likely to come next. The order can change, and there are no dates. Ideas
 
 ## 0.6.0: smaller, more useful answers
 
-- **Less overhead per search.** Nearly half of a default answer is metadata that isn't counted in the token budget.
-- **Quiet cancellations.** The server answers a cancelled request with an error, but MCP expects no reply.
+Everything planned for 0.6.0 is done and waiting for release. See "Unreleased" in the [changelog](CHANGELOG.md).
 
 ## Later
 
