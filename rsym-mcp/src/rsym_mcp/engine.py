@@ -778,8 +778,8 @@ class RsymEngine:
         prefix = source_prefix.lower() if source_prefix else None
         rows: list[tuple[CanonicalRecord, SymbolicRecord, ValidationReport]] = []
         for store in self._get_active_stores():
-            cans = {c.id: c for c in store.list_canonical()}
-            for sym in store.list_symbolic():
+            cans = {c.id: c for c in store.list_canonical(project=proj)}
+            for sym in store.list_symbolic(project=proj):
                 can = cans.get(sym.canonical_id)
                 if can is None or (proj and can.project != proj):
                     continue

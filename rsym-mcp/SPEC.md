@@ -64,6 +64,18 @@ The budget left after the cards names up to 6 further matches, one line each, un
 
 Counts and per-card details (`matchedCount`, `symbolRefs`, `moreRefs`, `reductionPct`, `constraintsOmitted`, file lists and so on) are in the tool result under `_meta["rsym-mcp/context"]`, for programs. They are not in the text, so they cost the model nothing. Up to 0.5.0 they were appended to the text as a `# RSYM_META` JSON block.
 
+### Briefs (`rsym_index`)
+
+The brief uses the most detailed form that fits in `max_tokens`:
+
+1. **Full cards** for every record.
+2. **One line per record.** A single document that doesn't fit is cut off, with a note.
+3. **A map**, for several files: folders two levels deep with their file and record counts (up to 40% of the budget, skipped when there is only one folder), then one line per key file. If every file fits, the room left lists sections of the long ones.
+
+Key files are chosen from names, not content: overviews such as `README` and entry points such as `main` or `cli` come first, files with more constraints rank higher, and tests, fixtures, results, generated files and licenses rank lower. Each pick makes the next one from the same folder less likely.
+
+Only the requested project's records are loaded. `StorageAdapter.list_canonical` and `list_symbolic` therefore take an optional `project`.
+
 ### Source-file freshness in `rsym_context`
 
 Before answering, `rsym_context` checks the source files of the cards it returns (rows in `source_files`; records stored directly are `untracked`). A file whose size and mtime match is fresh. Otherwise its SHA-256 is compared.
