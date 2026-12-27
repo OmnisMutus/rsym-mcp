@@ -1,6 +1,6 @@
 # rsym-mcp (Pure Python)
 
-**Hash-verified, progressive-disclosure MCP memory server & Python library for long-context agents.**
+**Local memory for coding agents: short notes on your code, with the exact source one call away.** An MCP server and Python library.
 
 `rsym-mcp` separates **authoritative canonical evidence** (stored in SQLite WAL + FTS5 or volatile RAM) from **compact, human-readable symbolic index cards** that keep constraints verbatim (every labelled one; inferred ones up to a cap, with the rest counted on the card), carry a live **SHA-256** parity digest, and expand back to full source text only on demand (`rsym_expand`).
 

@@ -1,15 +1,44 @@
 # rsym-mcp
 
-**Less context rereading for coding agents — with source-backed memory and visible staleness.**
+**Local memory for coding agents: short notes on your code, with the exact source one call away.**
 
-`rsym-mcp` is an MCP memory server for agents that keep coming back to the same codebase. It reads your files once and keeps two layers:
+[![PyPI](https://img.shields.io/pypi/v/rsym-mcp)](https://pypi.org/project/rsym-mcp/) [![Python tests](https://github.com/OmnisMutus/rsym-mcp/actions/workflows/python.yml/badge.svg)](https://github.com/OmnisMutus/rsym-mcp/actions/workflows/python.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-- **Compact cards** your agent reads first. Each card summarizes one file (or one section of a long file) and keeps constraints **verbatim**: every line labelled `CONSTRAINT:`, plus rules it infers (`Never …`, `Do not …`). If a file has more inferred rules than fit, the card says how many were left out.
-- **The original text**, recoverable on demand with a live **SHA-256** check, so the agent can always get back to the exact source.
+Coding agents reread the same files in every session. `rsym-mcp` is an MCP server that reads them once and gives the agent short cards to search instead. When a card isn't enough, the agent asks for the original text.
 
-When a file changes after it was ingested, `rsym_context` re-ingests it before answering. If it can't (the file is gone, unreadable, or over the per-call limit), the answer names the file as **stale** or **missing** instead of silently serving outdated notes.
+Everything stays in one SQLite file on your machine. It is pure Python (3.10+) with no required dependencies.
 
-The product is the Python package in [`rsym-mcp/`](./rsym-mcp/): pure standard library, Python 3.10+, no required dependencies. (The TypeScript server at the repo root is [legacy](#legacy-typescript-server).)
+## What it looks like
+
+The agent asks `rsym_context`: *"how are webhook signatures checked?"* It gets this card, about 200 tokens for a 515-token file:
+
+```text
+SYMBOL_REF: SYM_SHOP_04
+PROJECT: SHOP
+FILE: src/crypto.py
+RAW_SIZE: 515 tok
+EVIDENCE: source
+OBSERVATIONS:
+  """Constant-time HMAC-SHA256 webhook signature verification and key rotation."""
+  def compute_signature(payload: bytes, secret: str) -> str:
+  """Compute a v1=hex HMAC-SHA256 signature over raw webhook bytes."""
+  digest = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+CONSTRAINT:
+  MUST use hmac.compare_digest for all signature checks; NEVER compare digests with == or !=.
+  Reject webhook timestamps older than 300 seconds to prevent cross-window replay attacks.
+  Signing secrets MUST be loaded from environment variables or a KMS secret provider, never hardcoded in source control.
+OPEN_TASK:
+  Emit structured metric when secondary rotation key is used so ops can retire expired keys cleanly.
+SOURCE: shop:src/crypto.py
+```
+
+If it needs the code itself, `rsym_expand SYM_SHOP_04` returns the full stored text. (This is real output from the bundled [sample repo](./rsym-mcp/demo/sample_repo). Each search answer also carries about 200 tokens of metadata.)
+
+- **Rules are kept word for word.** Every line labelled `CONSTRAINT:` is kept, plus rules it infers (`Never …`, `Do not …`). If a file has more inferred rules than fit, the card says how many were left out.
+- **Notes don't go stale silently.** When a file changes, `rsym_context` re-ingests it before answering. If it can't (the file is gone, unreadable, or over the per-call limit), the answer names the file as **stale** or **missing**.
+- **The stored text is checked.** Expanding a record verifies it against its SHA-256 hash.
+
+It isn't always worth it: see [when not to use it](#when-not-to-use-it) and the [measured search quality](./rsym-mcp/BENCHMARKS.md).
 
 ## Quick start with Claude Code
 
@@ -142,18 +171,12 @@ It isn't always a win. From the package's own measurements ([details](./rsym-mcp
   python -m unittest discover -s tests
   ```
 
-## Legacy TypeScript server
+## Project
 
-The TypeScript server at the repo root (`src/`, Node.js 22.5+) implements the five original tools (`rsym_context`, `rsym_expand`, `rsym_store`, `rsym_update_canonical`, `rsym_reindex`). It lacks `rsym_ingest`/`rsym_index`, source freshness tracking, the usage log, the reminder and the broader secret-scrub patterns. New users should use the Python package.
-
-**It is deprecated.** It gets no new features, only fixes that keep it safe to run against a database the Python package also uses. Its search does not use the Python package's `record_fts` index, but its writes are still indexed there, because SQL triggers keep that index current.
-
-```bash
-npm install && npm run build && npm test
-node dist/server/cli.js --storage sqlite --db /absolute/path/to/memory.db
-```
-
-Its spec is [`SPEC.md`](./SPEC.md) at the repo root.
+- [Changelog](./CHANGELOG.md) and [roadmap](./ROADMAP.md)
+- [Contributing](./CONTRIBUTING.md)
+- [Reporting a security problem](./SECURITY.md)
+- [`legacy/`](./legacy/) holds the original TypeScript server. It is deprecated; use the Python package.
 
 ## License
 

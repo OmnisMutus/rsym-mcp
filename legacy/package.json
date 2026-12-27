@@ -15,9 +15,7 @@
   "files": [
     "dist",
     "SPEC.md",
-    "README.md",
-    "LICENSE",
-    "LICENSE-EXCEPTION"
+    "README.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
