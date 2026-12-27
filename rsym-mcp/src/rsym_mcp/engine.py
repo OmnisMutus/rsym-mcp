@@ -13,7 +13,7 @@ from .dsl import (
     stored_omitted_constraints,
 )
 from .extractors import CODE_DOMAIN, EXTRACTOR_VERSION, DeterministicExtractor, count_omitted_constraints
-from .hashing import scrub_pii, sha256_hex, tokenize_index_terms
+from .hashing import scrub_pii, sha256_hex, tokenize_index_terms, tokenize_query_terms
 from .types import (
     EVIDENCE_CLASSES,
     CanonicalRecord,
@@ -42,6 +42,10 @@ SENSITIVE_DOMAINS = frozenset({"biometric", "keystroke", "pointer", "ephemeral"}
 
 
 MAX_MORE_MATCHES = 6  # one-line references after the cards, budget permitting
+SEARCH_DEPTH = 24  # cards ranked per search
+MAX_ALSO = 5  # alternative wordings used per call
+QUERY_WEIGHT = 2.0  # the question itself counts as much as two alternative wordings
+RANK_OFFSET = 10  # reciprocal-rank fusion: a card at rank r (from 0) adds weight / (RANK_OFFSET + r)
 
 
 def _project_key(label: str | None) -> str | None:
@@ -492,10 +496,7 @@ class RsymEngine:
         total_records = sum(s.count_canonical() for s in stores)
         project = _project_key(request.project)
 
-        ranked: list[tuple[StorageAdapter, SymbolicRecord, float]] = []
-        for s in stores:
-            ranked.extend((s, sym, score) for sym, score in s.search_symbolic(query, 24, project=project))
-        ranked.sort(key=lambda hit: hit[2], reverse=True)
+        ranked = self._ranked_cards(query, request.also or [], project)
 
         # Load source text only for the ranked cards, each from the store its card is in.
         seen: set[str] = set()
@@ -701,6 +702,37 @@ class RsymEngine:
             auto_expanded_count=auto_expanded_count,
             more_refs=more_refs,
         )
+
+    def _ranked_cards(
+        self, query: str, also: list[str], project: str | None
+    ) -> list[tuple[StorageAdapter, SymbolicRecord, float]]:
+        """Cards for the query, best first; with other wordings, the rankings are merged by rank."""
+
+        def search(text: str) -> list[tuple[StorageAdapter, SymbolicRecord, float]]:
+            hits = [
+                (s, sym, score)
+                for s in self._get_active_stores()
+                for sym, score in s.search_symbolic(text, SEARCH_DEPTH, project=project)
+            ]
+            return sorted(hits, key=lambda hit: hit[2], reverse=True)
+
+        wordings: list[str] = []
+        for text in (a.strip() for a in also):
+            # A wording with no searchable words would match everything.
+            if tokenize_query_terms(text) and text.lower() != query.lower() and text not in wordings:
+                wordings.append(text)
+        if not wordings:
+            return search(query)
+
+        first = search(query) if tokenize_query_terms(query) else []
+        fused: dict[str, float] = {}
+        cards: dict[str, tuple[StorageAdapter, SymbolicRecord]] = {}
+        for weight, hits in [(QUERY_WEIGHT, first), *((1.0, search(w)) for w in wordings[:MAX_ALSO])]:
+            for rank, (s, sym, _score) in enumerate(hits):
+                fused[sym.symbol_id] = fused.get(sym.symbol_id, 0.0) + weight / (RANK_OFFSET + rank)
+                cards.setdefault(sym.symbol_id, (s, sym))
+        best = sorted(fused, key=lambda sid: fused[sid], reverse=True)[:SEARCH_DEPTH]
+        return [(*cards[sid], fused[sid]) for sid in best]
 
     def expand(self, ref_id: str) -> RsymExpandResult:
         """MCP tool `rsym_expand`: recover full verbatim canonical text + live SHA-256 verification."""

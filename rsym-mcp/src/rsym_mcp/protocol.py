@@ -9,7 +9,7 @@ from typing import Any
 
 from .brief import build_brief, render_brief
 from .dsl import estimate_bpe_tokens
-from .engine import RsymEngine, card_omitted_constraints
+from .engine import MAX_ALSO, RsymEngine, card_omitted_constraints
 from .freshness import MISSING, STALE, UNTRACKED, card_freshness, file_freshness, record_file_key, record_freshness, scoped_freshness
 from .refresh import REFRESHED, auto_refresh_enabled, check_and_refresh, merge_outcomes, notice_lines
 from .types import (
@@ -36,6 +36,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1},
+                "also": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MAX_ALSO,
+                    "description": "2-4 other ways the source might word it: synonyms, technical terms, likely function or file names. Search matches words, not meaning, so this helps when the source may use different words. Leave it out when the query already names the exact function, file or term: wrong guesses push good results down.",
+                },
                 "project": {
                     "type": "string",
                     "description": "Search only this project (names from rsym_projects). Set it when the question is about one project; leave it out to search all of memory.",
@@ -410,6 +416,7 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         project = str(args["project"]) if args.get("project") else None
         request = RsymContextRequest(
             query=query,
+            also=_opt_str_list(args.get("also")),
             project=project,
             max_tokens=int(args.get("max_tokens", 400)),
             include_constraints=bool(args.get("include_constraints", True)),
