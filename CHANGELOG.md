@@ -4,6 +4,9 @@ Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgr
 
 ## Unreleased
 
+**Fixed**
+- Notifications, such as a client cancelling a request, no longer get an error reply.
+
 **Changed**
 - Search answers cost about half as many tokens. Details for programs moved from a `# RSYM_META` block in the text to the result's `_meta["rsym-mcp/context"]`. **If you parse that block, read `_meta` instead.**
 
