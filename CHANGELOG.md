@@ -2,6 +2,12 @@
 
 Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgrade steps, are on the [releases page](https://github.com/OmnisMutus/rsym-mcp/releases).
 
+## Unreleased
+
+**Changed**
+- The brief of a large project is now a map of its folders and key files, instead of an alphabetical list that stopped when space ran out.
+- Briefs load only the requested project. **If you wrote your own `StorageAdapter`:** add an optional `project` argument to `list_canonical` and `list_symbolic`.
+
 ## 0.5.0 (2026-12-27)
 
 **Fixed**

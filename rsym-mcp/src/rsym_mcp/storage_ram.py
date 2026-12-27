@@ -58,14 +58,14 @@ class VolatileRamStorageAdapter:
                 del self._symbolic[sym_id]
         return existed
 
-    def list_canonical(self) -> list[CanonicalRecord]:
-        return list(self._canonical.values())
+    def list_canonical(self, project: str | None = None) -> list[CanonicalRecord]:
+        return [c for c in self._canonical.values() if project is None or c.project == project]
 
     def count_canonical(self, project: str | None = None) -> int:
         return sum(1 for c in self._canonical.values() if project is None or c.project == project)
 
-    def list_symbolic(self) -> list[SymbolicRecord]:
-        return list(self._symbolic.values())
+    def list_symbolic(self, project: str | None = None) -> list[SymbolicRecord]:
+        return [s for s in self._symbolic.values() if project is None or s.project == project]
 
     def get_canonical_by_id(self, record_id: str) -> CanonicalRecord | None:
         return self._canonical.get(record_id)

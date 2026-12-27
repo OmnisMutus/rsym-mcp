@@ -621,10 +621,10 @@ class SqliteStorageAdapter:
 
         return self._run_in_tx(_tx)
 
-    def list_canonical(self) -> list[CanonicalRecord]:
+    def list_canonical(self, project: str | None = None) -> list[CanonicalRecord]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM canonical_records ORDER BY created_at_iso ASC"
+                "SELECT * FROM canonical_records WHERE ?1 IS NULL OR project = ?1 ORDER BY created_at_iso ASC", (project,)
             ).fetchall()
             return [self._row_to_canonical(r) for r in rows]
 
@@ -636,9 +636,11 @@ class SqliteStorageAdapter:
                 ).fetchone()[0]
             )
 
-    def list_symbolic(self) -> list[SymbolicRecord]:
+    def list_symbolic(self, project: str | None = None) -> list[SymbolicRecord]:
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM symbolic_records").fetchall()
+            rows = self._conn.execute(
+                "SELECT * FROM symbolic_records WHERE ?1 IS NULL OR project = ?1", (project,)
+            ).fetchall()
             return [self._row_to_symbolic(r) for r in rows]
 
     def get_canonical_by_id(self, record_id: str) -> CanonicalRecord | None:

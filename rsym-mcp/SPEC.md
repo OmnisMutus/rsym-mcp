@@ -60,6 +60,18 @@ Cards are added in rank order while they fit in `max_tokens`. A card is skipped,
 
 The budget left after the cards names up to 6 further matches, one line each, under `MORE MATCHES (rsym_expand to read):`. Skipped duplicates appear there marked `(same text as SYM_…)`. The whole answer stays within `max_tokens`. `RSYM_META.moreRefs` lists them (`symbolId`, `sourceId`, optional `note`). They are not counted in `matchedCount` or `symbolRefs`, or in the raw-equivalent baseline.
 
+### Briefs (`rsym_index`)
+
+The brief uses the most detailed form that fits in `max_tokens`:
+
+1. **Full cards** for every record.
+2. **One line per record.** A single document that doesn't fit is cut off, with a note.
+3. **A map**, for several files: folders two levels deep with their file and record counts (up to 40% of the budget, skipped when there is only one folder), then one line per key file. If every file fits, the room left lists sections of the long ones.
+
+Key files are chosen from names, not content: overviews such as `README` and entry points such as `main` or `cli` come first, files with more constraints rank higher, and tests, fixtures, results, generated files and licenses rank lower. Each pick makes the next one from the same folder less likely.
+
+Only the requested project's records are loaded. `StorageAdapter.list_canonical` and `list_symbolic` therefore take an optional `project`.
+
 ### Source-file freshness in `rsym_context`
 
 Before answering, `rsym_context` checks the source files of the cards it returns (rows in `source_files`; records stored directly are `untracked`). A file whose size and mtime match is fresh. Otherwise its SHA-256 is compared.

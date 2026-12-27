@@ -147,15 +147,15 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "rsym_index",
         "description": (
-            "Return the brief for a project or file: every record's card (or one line per record if "
-            "that exceeds max_tokens). Read this instead of the raw document, then rsym_expand only what you need. "
+            "Return the brief for a project or file: every record's card, or one line per record if "
+            "that exceeds max_tokens, or for a large project a map of its folders and key files. Read this instead of the raw document, then rsym_expand only what you need. "
             "A STALE/MISSING line means source files changed or vanished since ingest; JSON cards carry a freshness field."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "project": {"type": "string"},
-                "source_prefix": {"type": "string", "description": "e.g. 'myproj:docs/spec.md' for one file."},
+                "source_prefix": {"type": "string", "description": "e.g. 'myproj:docs/spec.md' for one file, or 'myproj:docs/' for a folder."},
                 "max_tokens": {"type": "integer", "minimum": 100, "maximum": 12000, "default": 2000},
                 "format": {
                     "type": "string",
