@@ -40,6 +40,18 @@ def _quoted_assignment(match: re.Match[str]) -> str:
     return f"{match.group('key')}{match.group('mid')}{match.group('q')}{_REDACTED}{match.group('q')}"
 
 
+def _plain_assignment(match: re.Match[str]) -> str:
+    """`password: hunter2hunter2` in YAML/INI. Needs a digit, so types, words and calls are left alone."""
+    value = match.group("val")
+    if (
+        not any(ch.isdigit() for ch in value)
+        or re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value)  # config.api_key_2
+        or match.group("word").lower() in value.lower()  # token = token_12
+    ):
+        return match.group(0)
+    return f"{match.group('key')}{match.group('sep')}{_REDACTED}{match.group('end')}"
+
+
 # Order matters: multi-line blocks first, then specific token shapes, then generic assignments,
 # then PII. Bare hex strings (SHA-256, git SHAs, UUIDs) are deliberately never matched.
 _PII_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]] = [
@@ -53,6 +65,15 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]
     (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b"), _REDACTED),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), _REDACTED),
     (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _REDACTED),
+    (re.compile(r"\bhf_[A-Za-z0-9]{30,}\b"), _REDACTED),
+    (re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), _REDACTED),
+    (re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"), _REDACTED),
+    (re.compile(r"\bpypi-[A-Za-z0-9_-]{40,}"), _REDACTED),
+    # scheme://user:password@host keeps everything but the password; ${VAR} and <placeholder> stay.
+    (
+        re.compile(r"(\b[a-z][a-z0-9+.-]{0,20}://[^\s/:@\"'`<>]*:)[^\s/@\"'`<>{}$\[\]]+(?=@)", re.IGNORECASE),
+        rf"\g<1>{_REDACTED}",
+    ),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), _REDACTED),
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}", re.IGNORECASE), f"Bearer {_REDACTED}"),
     (
@@ -72,8 +93,35 @@ _PII_PATTERNS: list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]
         ),
         _quoted_assignment,
     ),
-    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[EMAIL_REDACTED]"),
-    (re.compile(r"\b(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}\b"), "[PHONE_REDACTED]"),
+    (
+        re.compile(
+            r"^(?P<key>[ \t]*(?:-[ \t]+)?[\w.-]*?"
+            r"(?P<word>password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key))"
+            r"(?P<sep>[ \t]*[:=][ \t]*)(?P<val>[A-Za-z0-9!@#%^&*_+][A-Za-z0-9!@#%^&*_+/=.~-]{7,})"
+            r"(?P<end>[ \t]*(?:[ \t]#.*)?)$",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+        _plain_assignment,
+    ),
+    # git@host:path is an SSH address, not a person.
+    (re.compile(r"(?!git@)\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[EMAIL_REDACTED]"),
+    # A phone number needs a phone's punctuation, a +1, or a word like "phone" before it. Ten bare
+    # digits are usually a timestamp or an id, and redacting those corrupts the stored text.
+    (
+        re.compile(
+            r"(?<![\w.-])(?:\+?1[-. ]?)?(?:\(\d{3}\)[-. ]?|\d{3}[-. ])\d{3}[-. ]\d{4}(?![\w-]|\.\d)"
+            r"|(?<![\w.])\+1\d{10}\b"
+        ),
+        "[PHONE_REDACTED]",
+    ),
+    (
+        re.compile(
+            r"((?:phone\w*|(?<![A-Za-z])(?:tel|mobile|fax|whatsapp|call))\b[^\w\n]{0,6}"
+            r"(?:(?:number|no|us|me|at|is)\b[^\w\n]{0,3}){0,2})1?\d{10}\b",
+            re.IGNORECASE,
+        ),
+        r"\g<1>[PHONE_REDACTED]",
+    ),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[SSN_REDACTED]"),
 ]
 
