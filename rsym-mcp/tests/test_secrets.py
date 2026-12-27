@@ -114,8 +114,39 @@ class TestSecretPatterns(unittest.TestCase):
         out, _ = scrub_pii("apikey='abcdefgh12345'")
         self.assertEqual(out, "apikey='[SECRET_REDACTED]'")
 
+    def test_more_token_formats(self) -> None:
+        for tok in ("hf_" + "aB3" * 11, "npm_" + "aB3" * 12, "glpat-" + "aB3" * 7, "pypi-" + "AgEI" + "x9" * 30):
+            self._gone(f"x {tok} y", tok, "[SECRET_REDACTED]")
+
+    def test_password_in_url(self) -> None:
+        out, n = scrub_pii("DSN postgres://admin:S3cretPass99@localhost:5432/app")
+        self.assertEqual((out, n), ("DSN postgres://admin:[SECRET_REDACTED]@localhost:5432/app", 1))
+        self.assertEqual(scrub_pii("redis://:pw12345@cache.example.com")[0], "redis://:[SECRET_REDACTED]@cache.example.com")
+
+    def test_unquoted_yaml_and_ini(self) -> None:
+        for line, want in (
+            ("password: hunter2hunter2", "password: [SECRET_REDACTED]"),
+            ("  db_password = correcthorse99", "  db_password = [SECRET_REDACTED]"),
+            ("- api-key: abcd1234efgh  # prod", "- api-key: [SECRET_REDACTED]  # prod"),
+        ):
+            self.assertEqual(scrub_pii(f"a: 1\n{line}\nb: 2"), (f"a: 1\n{want}\nb: 2", 1), line)
+
+    def test_phone_numbers(self) -> None:
+        for text, want in (
+            ("call (415) 555-0123 now", "call [PHONE_REDACTED] now"),
+            ("415-555-0123", "[PHONE_REDACTED]"),
+            ("+1 415.555.0123.", "[PHONE_REDACTED]."),
+            ("+14155550123", "[PHONE_REDACTED]"),
+            ('"phone_number": "4155550123"', '"phone_number": "[PHONE_REDACTED]"'),
+            ("Call us at 4155550123", "Call us at [PHONE_REDACTED]"),
+        ):
+            self.assertEqual(scrub_pii(text), (want, 1), text)
+
     def test_idempotent(self) -> None:
-        once, _ = scrub_pii(f'API_TOKEN=supersecretvalue1234\npassword = "hunter2hunter2"\n{PEM}')
+        once, _ = scrub_pii(
+            f'API_TOKEN=supersecretvalue1234\npassword = "hunter2hunter2"\npassword: hunter2hunter2\n'
+            f"postgres://a:S3cretPass99@db.example.com/x\nphone 4155550123\n{PEM}"
+        )
         twice, n = scrub_pii(once)
         self.assertEqual(once, twice)
         self.assertEqual(n, 0)
@@ -137,6 +168,20 @@ class TestNoFalsePositives(unittest.TestCase):
             "API_KEY=${API_KEY}",
             "API_KEY=os.environ['API_KEY']",
             "Plain prose about tokens, passwords and secrets in the design doc.",
+            # Bare digits are timestamps and ids, not phone numbers.
+            '{"created": 1700000000, "id": 4155550123}',
+            "telemetry: 1700000000",
+            "run-1700000000-123-456-7890",
+            "100\n200\n3000",
+            "value 0.4155550123",
+            "git@github.com:owner/repo.git",
+            "https://example.com:8080/a@b",
+            "postgres://user:${DB_PASSWORD}@localhost/app",
+            "max_tokens: 40000000",
+            "token = tokens.next2",
+            "token = token_12345",
+            "secret: string",
+            "api_key = config.api_key_2",
         ]
         for text in samples:
             out, n = scrub_pii(text)
