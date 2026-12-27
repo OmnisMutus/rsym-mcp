@@ -9,6 +9,9 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: legacy # the deprecated TypeScript server
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
