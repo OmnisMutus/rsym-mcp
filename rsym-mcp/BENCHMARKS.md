@@ -61,7 +61,16 @@ To judge a ranking change, write 50 or more questions about your own projects (f
   - Adding frequent words from the top results (pseudo-relevance feedback): right file first fell from 64% to 50–62% across 12 settings, and reworded questions did not improve.
   - Adding words that often appear in the same records as the query's words: right file first fell from 64% to 24–36%.
 
-  Reworded questions likely need embeddings.
+  What does help is letting the caller supply other wordings (`also` in `rsym_context`), since the calling model knows synonyms and this package does not. On the 14 reworded questions of the private set, with three wordings each written from the question text alone:
+
+  | 14 reworded questions, default 400-token answer | question only | with `also` |
+  |---|---|---|
+  | right file first, all memory | 4 | 6 |
+  | right file in the answer (card), all memory | 5 | 7 |
+  | right file first, project set | 6 | 7 |
+  | right file in the answer (card), project set | 6 | 8 |
+
+  This is a small sample, and half the reworded questions still miss. Wrong wordings do harm: giving the other 36 questions wordings that belong to a different question cut right file first from 29 to 22 (32 to 20 with the project set). Leave `also` out when the query already has the exact name.
 - **Tiny static corpora (`<= 1,500 tokens`)**: Under 90% static prompt caching, symbolic framing overhead (~310 tok/card) costs more than cached full-context. Use `auto_expand_if_under_tokens` or plain full-context for tiny immutable docs.
 - **High-expand loops (`>= 80–100%` expand rate)**: Line-by-line editing loops that invoke `rsym_expand` on nearly every turn incur extra round-trip latency and narrow the token advantage.
 - **Regex constraint extraction boundaries**: `DeterministicExtractor` catches explicit policy/guardrail lines (`CONSTRAINT:`, `SECURITY CONSTRAINT:`, `INVARIANT:`, `NEVER`, `MUST NOT`, etc.) without false positives on quantum `NOT`/`CNOT` prose, while subtle implicit constraints phrased without directive language benefit from `OllamaExtractor` or caller-supplied `constraints`.

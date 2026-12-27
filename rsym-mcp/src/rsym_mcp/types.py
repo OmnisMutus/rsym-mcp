@@ -180,6 +180,7 @@ class RsymContextRequest:
     compression_style: Literal["structured", "opaque"] = "structured"
     auto_expand_if_under_tokens: int = 0
     project: str | None = None  # search only this project; None searches all of memory
+    also: list[str] | None = None  # other wordings of the query; results are merged by rank
 
 
 @dataclass

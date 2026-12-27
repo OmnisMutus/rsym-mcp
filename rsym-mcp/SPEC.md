@@ -50,6 +50,10 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`
   5. `rsym_reindex(ref_id, observations=None, constraints=None, open_tasks=None)`
 
+### Alternative wordings (`also`)
+
+Search matches words, not meaning. The caller, usually a language model, can pass up to 5 other wordings of its question in `also`. Each is searched on its own and the rankings are merged by reciprocal rank: a card at rank r (from 0) adds `weight / (10 + r)`, with weight 2 for `query` and 1 for each wording. Blank wordings and repeats are ignored. Without `also`, ranking is unchanged.
+
 ### Filling the `rsym_context` budget
 
 Cards are added in rank order while they fit in `max_tokens`. A card is skipped, rather than repeated, when another card in the answer has exactly the same observations and constraints (typically the same file ingested under two projects). A card also does not repeat a constraint line under OBSERVATIONS.
