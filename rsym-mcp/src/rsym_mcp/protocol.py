@@ -681,7 +681,8 @@ def handle_jsonrpc_message(engine: RsymEngine, rpc: dict[str, Any]) -> tuple[int
     method = rpc["method"]
     req_id = rpc.get("id")
 
-    if method == "notifications/initialized":
+    if "id" not in rpc:
+        # A notification (initialized, cancelled, ...) never gets a reply, not even an error.
         return (202, None)
 
     if method == "initialize":

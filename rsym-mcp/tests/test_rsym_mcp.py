@@ -410,6 +410,8 @@ class TestRsymMcpCore(unittest.TestCase):
             requests = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+                {"jsonrpc": "2.0", "method": "notifications/something_new"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
                 {
                     "jsonrpc": "2.0",
@@ -441,7 +443,7 @@ class TestRsymMcpCore(unittest.TestCase):
             serve_stdio(eng, in_stream=in_stream, out_stream=out_stream)
 
             lines = [json.loads(line) for line in out_stream.getvalue().splitlines() if line.strip()]
-            self.assertEqual(len(lines), 4)  # notification yields no response
+            self.assertEqual(len(lines), 4)  # notifications yield no response
             self.assertEqual(lines[0]["id"], 1)
             self.assertEqual(len(lines[1]["result"]["tools"]), 9)
             store_payload = json.loads(lines[2]["result"]["content"][0]["text"])

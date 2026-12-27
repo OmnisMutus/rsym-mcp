@@ -2,6 +2,11 @@
 
 Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgrade steps, are on the [releases page](https://github.com/OmnisMutus/rsym-mcp/releases).
 
+## Unreleased
+
+**Fixed**
+- Notifications, such as a client cancelling a request, no longer get an error reply.
+
 ## 0.5.0 (2026-12-27)
 
 **Fixed**

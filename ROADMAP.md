@@ -7,7 +7,6 @@ What is likely to come next. The order can change, and there are no dates. Ideas
 - **Less overhead per search.** Nearly half of a default answer is metadata that isn't counted in the token budget.
 - **Better briefs for large projects.** `rsym_index` lists files alphabetically until space runs out, so a project with thousands of records shows about 1% of them. A folder map with the key files would say more.
 - **Faster briefs.** They load all of memory even for one project.
-- **Quiet cancellations.** The server answers a cancelled request with an error, but MCP expects no reply.
 
 ## Later
 
