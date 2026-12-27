@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -67,7 +66,7 @@ class _Base:
         def refs(**args) -> list[str]:
             res = dispatch_tool_call(self.engine, "rsym_context", {"query": QUESTION, **args})
             self.assertFalse(res.get("isError"))
-            meta = json.loads(res["content"][0]["text"].split("# RSYM_META\n", 1)[1])
+            meta = res["_meta"]["rsym-mcp/context"]
             return [r["sourceId"] for r in meta["symbolRefs"]]
 
         self.assertEqual(refs(also=["redact credentials", "scrub tokens", "redact.py"])[0], "p:redact.py")

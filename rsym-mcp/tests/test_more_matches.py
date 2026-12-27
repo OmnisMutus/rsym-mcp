@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import unittest
@@ -84,8 +83,9 @@ class MoreMatches(unittest.TestCase):
     def test_tool_output_lists_more_refs(self) -> None:
         for i in range(10):
             self.store("GW", f"gw/note{i}.md", _body(i))
-        text = dispatch_tool_call(self.engine, "rsym_context", {"query": "walrus gateway"})["content"][0]["text"]
-        meta = json.loads(text.split("\n\n# RSYM_META\n", 1)[1])
+        res = dispatch_tool_call(self.engine, "rsym_context", {"query": "walrus gateway"})
+        self.assertNotIn("RSYM_META", res["content"][0]["text"])  # the model does not pay for details
+        meta = res["_meta"]["rsym-mcp/context"]
         self.assertGreater(len(meta["moreRefs"]), 0)
         self.assertEqual(set(meta["moreRefs"][0]), {"symbolId", "sourceId"})
 

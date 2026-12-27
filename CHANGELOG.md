@@ -2,6 +2,11 @@
 
 Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgrade steps, are on the [releases page](https://github.com/OmnisMutus/rsym-mcp/releases).
 
+## Unreleased
+
+**Changed**
+- Search answers cost about half as many tokens. Details for programs moved from a `# RSYM_META` block in the text to the result's `_meta["rsym-mcp/context"]`. **If you parse that block, read `_meta` instead.**
+
 ## 0.5.0 (2026-12-27)
 
 **Fixed**
