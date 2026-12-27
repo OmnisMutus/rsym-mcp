@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sqlite3
@@ -21,6 +22,7 @@ from rsym_mcp import (  # noqa: E402
     ingest_path,
 )
 from rsym_mcp.dsl import estimate_bpe_tokens  # noqa: E402
+from rsym_mcp.stdio_server import serve_stdio  # noqa: E402
 from rsym_mcp.storage_ram import VolatileRamStorageAdapter  # noqa: E402
 from rsym_mcp.types import UsageRow  # noqa: E402
 
@@ -86,7 +88,7 @@ class _Base:
         self.assertEqual(self.rows(), [])  # ingest itself logs nothing
         self.read_all()
         rows = self.rows()
-        self.assertEqual([r.tool for r in rows], ["rsym_context", "rsym_index", "rsym_index:json", "rsym_expand", "rsym_projects"])
+        self.assertEqual([r.tool for r in rows], ["rsym_context", "rsym_index:brief", "rsym_index:json", "rsym_expand", "rsym_projects"])
         for r in rows:
             self.assertGreater(r.served_tokens, 0)
             self.assertTrue(r.ts_iso.endswith("Z"))
@@ -146,24 +148,24 @@ class _Base:
 
     def test_usage_totals_and_groups(self) -> None:
         self.read_all()
-        rows = self.rows()
+        rows = [r for r in self.rows() if r.tool != "rsym_index:json"]  # UI data is not counted
         by_tool = self.usage()
         t = by_tool["totals"]
         served = sum(r.served_tokens for r in rows)
         raw = sum(r.raw_equivalent_tokens for r in rows)
-        self.assertEqual(t["calls"], 5)
+        self.assertEqual(t["calls"], 4)
+        self.assertEqual(by_tool["notCounted"]["panel"]["calls"], 1)
         self.assertEqual(t["servedTokens"], served)
         self.assertEqual(t["rawEquivalentTokens"], raw)
         self.assertEqual(t["savedTokens"], raw - served)
         self.assertEqual(t["ratio"], round(raw / served, 1))
         groups = {g["group"]: g for g in by_tool["groups"]}
-        self.assertEqual(set(groups), {"rsym_context", "rsym_index", "rsym_index:json", "rsym_expand", "rsym_projects"})
-        self.assertEqual(groups["rsym_index"]["calls"], 1)
-        self.assertEqual(groups["rsym_index:json"]["calls"], 1)
+        self.assertEqual(set(groups), {"rsym_context", "rsym_index:brief", "rsym_expand", "rsym_projects"})
+        self.assertEqual(groups["rsym_index:brief"]["calls"], 1)
         self.assertLess(groups["rsym_projects"]["savedTokens"], 0)
         for key in ("project", "client", "day"):
             g = self.usage(group_by=key)["groups"]
-            self.assertEqual(sum(x["calls"] for x in g), 5)
+            self.assertEqual(sum(x["calls"] for x in g), 4)
             self.assertEqual(sum(x["servedTokens"] for x in g), served)
             self.assertEqual(sum(x["rawEquivalentTokens"] for x in g), raw)
             self.assertEqual(sum(x["savedTokens"] for x in g), raw - served)
@@ -210,6 +212,52 @@ class _Base:
         self.assertEqual(t["conservativeRatio"], round(low / served, 1))
         self.assertLess(t["conservativeRatio"], t["ratio"])
         self.assertIn("low ratio", _text(self.call("rsym_usage")))
+
+    def test_brief_is_credited_only_with_the_records_it_shows(self) -> None:
+        for i in range(30):
+            _write(self.corpus, f"n{i:02d}.md", f"# Note {i}\n{_filler(f'note{i}')}\n")
+        ingest_path(self.engine, self.corpus, storage=self.storage)
+        text = _text(self.call("rsym_index", {"project": "corpus", "max_tokens": 300}))
+        row = self.rows()[-1]
+        shown = [ln for ln in text.splitlines() if ln.startswith("[SYM_")]
+        self.assertLess(len(shown), 33)
+        self.assertEqual(row.records, len(shown))
+        self.assertIn(f"33 records ({len(shown)} shown)", text)
+        expected = 0
+        for ln in shown:
+            sym = self.storage.find_symbolic_by_ref(ln[1:].split("]", 1)[0])
+            expected += estimate_bpe_tokens(self.storage.get_canonical_by_id(sym.canonical_id).canonical_text).tokens
+        self.assertEqual(row.raw_equivalent_tokens, expected)
+
+    def test_panel_reads_and_old_briefs_are_not_counted(self) -> None:
+        def add(tool: str, client: str, served: int, raw: int) -> None:
+            self.engine.append_usage(UsageRow("2030-01-01T00:00:00.000000Z", tool, "P", client, served, raw, 1, raw))
+
+        add("rsym_context", "claude-code", 10, 20)
+        add("rsym_index:brief", "workbench-rsym-panel", 100, 9000)
+        add("rsym_index:json", "unknown", 1000, 90000)
+        add("rsym_index", "unknown", 50, 700000)  # logged by 0.4.0: whole-project credit
+        s = self.usage()
+        self.assertEqual((s["totals"]["calls"], s["totals"]["ratio"]), (1, 2.0))
+        self.assertEqual([g["group"] for g in s["groups"]], ["rsym_context"])
+        self.assertEqual((s["notCounted"]["panel"]["calls"], s["notCounted"]["oldBriefs"]["calls"]), (2, 1))
+        text = _text(self.call("rsym_usage"))
+        self.assertIn("2 read(s) by a UI panel, 1100 tokens served", text)
+        self.assertIn("1 brief(s) logged by rsym-mcp 0.4.0 or earlier", text)
+
+    def test_stdio_client_name_labels_the_calls(self) -> None:
+        def serve(info: object) -> None:
+            msgs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": info}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rsym_projects", "arguments": {}}},
+            ]
+            serve_stdio(self.engine, io.StringIO("".join(json.dumps(m) + "\n" for m in msgs)), io.StringIO())
+
+        serve({"name": "claude-code", "version": "1"})
+        serve("not an object")
+        os.environ["RSYM_CLIENT"] = "mine"
+        serve({"name": "claude-code"})
+        self.assertEqual([r.client for r in self.rows()], ["claude-code", "unknown", "mine"])
 
     def test_rows_without_conservative_figure_are_left_out_of_it(self) -> None:
         self.engine.append_usage(UsageRow("2020-01-01T00:00:00.000000Z", "rsym_context", "", "unknown", 10, 100, 2))

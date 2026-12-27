@@ -116,7 +116,7 @@ class ReminderTests(unittest.TestCase):
         self.assertNotIn("Last 7 days", self.text())
         dispatch_tool_call(self.engine, "rsym_projects", {})
         out = self.text()
-        self.assertIn("Last 7 days: 1 calls, served ", out)
+        self.assertIn("Last 7 days: 1 agent calls, served ", out)
         self.assertIn("raw-equivalent", out)
         self.assertIn("upper bound", out)
 

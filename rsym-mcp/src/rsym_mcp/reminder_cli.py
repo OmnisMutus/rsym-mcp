@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .engine import RsymEngine
-from .protocol import _project_summaries, _since_iso, _usage_stats
+from .protocol import _project_summaries, _since_iso, _usage_stats, split_usage
 from .storage_sqlite import SqliteStorageAdapter
 
 MAX_PROJECTS = 12
@@ -48,7 +48,7 @@ def build_reminder(engine: RsymEngine, freshness: bool = True) -> str:
             lines.append(f"Missing since ingest: {_counts(missing)}.")
 
     since = _since_iso((datetime.now(timezone.utc) - timedelta(days=USAGE_DAYS)).isoformat())
-    rows = engine.list_usage(since)
+    rows = split_usage(engine.list_usage(since))[0]  # agent reads only
     if rows:
         s = _usage_stats(rows)
         ratio = f" ({s['ratio']}x, upper bound" if s["ratio"] is not None else " (upper bound"
@@ -56,7 +56,7 @@ def build_reminder(engine: RsymEngine, freshness: bool = True) -> str:
             ratio += f"; {s['conservativeRatio']}x counting one file per answer"
         ratio += ")"
         lines.append(
-            f"Last {USAGE_DAYS} days: {s['calls']} calls, served {s['servedTokens']} tokens "
+            f"Last {USAGE_DAYS} days: {s['calls']} agent calls, served {s['servedTokens']} tokens "
             f"vs {s['rawEquivalentTokens']} raw-equivalent{ratio}."
         )
     return "\n".join(lines)

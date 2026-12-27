@@ -45,6 +45,12 @@ def serve_stdio(
             writer.flush()
             continue
 
+        if rpc.get("method") == "initialize":
+            params = rpc.get("params")
+            info = params.get("clientInfo") if isinstance(params, dict) else None
+            name = info.get("name") if isinstance(info, dict) else None
+            engine.client_name = name.strip()[:64] if isinstance(name, str) else ""
+
         _status, resp = handle_jsonrpc_message(engine, rpc)
         if resp is not None:
             writer.write(json.dumps(resp) + "\n")
