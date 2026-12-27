@@ -116,7 +116,7 @@ class _Base:
             self.call("rsym_store", {"title": f"U{i}", "project": "other", "source_id": f"other:u{i}",
                                      "canonical_text": f"Unrelated gardening note {i}. " * 40})
         res = self.call("rsym_context", {"query": QUERY})
-        refs = json.loads(_text(res).split("# RSYM_META\n", 1)[1])["symbolRefs"]
+        refs = res["_meta"]["rsym-mcp/context"]["symbolRefs"]
         expected = 0
         for ref in refs:
             sym = self.storage.find_symbolic_by_ref(ref["symbolId"])

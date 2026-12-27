@@ -451,7 +451,7 @@ class TestRsymMcpCore(unittest.TestCase):
             self.assertEqual(store_payload["validation"], "VERIFIED")
             ctx_text = lines[3]["result"]["content"][0]["text"]
             self.assertIn("Never emit non-JSON logs", ctx_text)
-            self.assertIn('"matchedCount": 1', ctx_text)
+            self.assertEqual(lines[3]["result"]["_meta"]["rsym-mcp/context"]["matchedCount"], 1)
         finally:
             ram.close()
 
@@ -563,7 +563,7 @@ class TestRsymMcpCore(unittest.TestCase):
                 )
                 ctx_text = ctx_res["result"]["content"][0]["text"]  # type: ignore[index]
                 self.assertIn("STALE_DRIFT", ctx_text)
-                self.assertIn('"staleDriftCount": 1', ctx_text)
+                self.assertEqual(ctx_res["result"]["_meta"]["rsym-mcp/context"]["staleDriftCount"], 1)  # type: ignore[index]
 
                 reidx_res = _rpc(15, "tools/call", {"name": "rsym_reindex", "arguments": {"ref_id": sym_id}})
                 reidx_data = json.loads(reidx_res["result"]["content"][0]["text"])  # type: ignore[index]

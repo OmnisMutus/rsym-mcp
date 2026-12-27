@@ -32,7 +32,7 @@ OPEN_TASK:
 SOURCE: shop:src/crypto.py
 ```
 
-If it needs the code itself, `rsym_expand SYM_SHOP_04` returns the full stored text. (This is real output from the bundled [sample repo](./rsym-mcp/demo/sample_repo). Each search answer also carries about 200 tokens of metadata.)
+If it needs the code itself, `rsym_expand SYM_SHOP_04` returns the full stored text. (This is real output from the bundled [sample repo](./rsym-mcp/demo/sample_repo).)
 
 - **Rules are kept word for word.** Every line labelled `CONSTRAINT:` is kept, plus rules it infers (`Never …`, `Do not …`). If a file has more inferred rules than fit, the card says how many were left out.
 - **Notes don't go stale silently.** When a file changes, `rsym_context` re-ingests it before answering. If it can't (the file is gone, unreadable, or over the per-call limit), the answer names the file as **stale** or **missing**.

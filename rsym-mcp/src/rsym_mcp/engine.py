@@ -41,6 +41,7 @@ from .types import (
 SENSITIVE_DOMAINS = frozenset({"biometric", "keystroke", "pointer", "ephemeral"})
 
 
+CARD_SEPARATOR = "\n\n---\n\n"
 MAX_MORE_MATCHES = 6  # one-line references after the cards, budget permitting
 SEARCH_DEPTH = 24  # cards ranked per search
 MAX_ALSO = 5  # alternative wordings used per call
@@ -513,7 +514,6 @@ class RsymEngine:
         selected_blocks: list[str] = []
         symbol_refs: list[RsymContextRef] = []
         returned_canonical: list[CanonicalRecord] = []
-        running_tokens = 0
         total_constraints = 0
         preserved_constraints = 0
         omitted_constraints = 0
@@ -538,7 +538,7 @@ class RsymEngine:
             drift_warning = (
                 "STALE_DRIFT detected — canonical record modified; call rsym_expand for authoritative text or rsym_reindex to refresh."
                 if validation.status == "STALE_DRIFT"
-                else None
+                else (None if validation.valid else validation.notes)
             )
 
             omitted = card_omitted_constraints(sym, can)
@@ -580,8 +580,8 @@ class RsymEngine:
                     omitted_constraints=omitted,
                 )
 
-            block_tokens = estimate_bpe_tokens(block).tokens
-            if selected_blocks and running_tokens + block_tokens > max_tokens:
+            # Measured on the joined answer: the separators between cards count too.
+            if selected_blocks and estimate_bpe_tokens(CARD_SEPARATOR.join([*selected_blocks, block])).tokens > max_tokens:
                 more.append((sym, can, score, ""))
                 continue
 
@@ -604,7 +604,6 @@ class RsymEngine:
                     evidence=can.metadata.get("EVIDENCE"),
                 )
             )
-            running_tokens += block_tokens
 
             for c in can.constraints:
                 total_constraints += 1
@@ -621,7 +620,7 @@ class RsymEngine:
         more_refs: list[RsymContextRef] = []
         if selected_blocks and more:
             header = "MORE MATCHES (rsym_expand to read):"
-            used = estimate_bpe_tokens("\n\n---\n\n".join([*selected_blocks, header])).tokens
+            used = estimate_bpe_tokens(CARD_SEPARATOR.join([*selected_blocks, header])).tokens
             lines: list[str] = []
             for sym, can, score, note in more:
                 if len(lines) >= MAX_MORE_MATCHES:
@@ -647,14 +646,14 @@ class RsymEngine:
                     )
                 )
             # Token estimates of parts don't add up exactly; trim until the whole answer fits.
-            while lines and estimate_bpe_tokens("\n\n---\n\n".join([*selected_blocks, header, *lines])).tokens > max_tokens:
+            while lines and estimate_bpe_tokens(CARD_SEPARATOR.join([*selected_blocks, header, *lines])).tokens > max_tokens:
                 lines.pop()
                 more_refs.pop()
             if lines:
                 selected_blocks.append("\n".join([header, *lines]))
 
         if selected_blocks:
-            context_payload = "\n\n---\n\n".join(selected_blocks)
+            context_payload = CARD_SEPARATOR.join(selected_blocks)
         else:
             context_payload = f"# RSYM_CONTEXT_EMPTY\nQUERY: {query or '(empty)'}\nMATCHED: 0 records"
             if project is not None:
