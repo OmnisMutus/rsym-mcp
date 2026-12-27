@@ -170,7 +170,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Report how many tokens RSYM served versus the raw source text those answers covered, from the per-call "
             "usage log (rsym_context, rsym_index, rsym_expand, rsym_projects; no query text or content is stored). "
-            "Grouped by tool, project, client or day. raw-equivalent is an upper bound on savings: an agent might not have read all of it."
+            "Grouped by tool, project, client or day. Reads by a UI panel are listed but not counted. raw-equivalent is an upper bound on savings: an agent might not have read all of it."
         ),
         "inputSchema": {
             "type": "object",
@@ -256,8 +256,28 @@ def _opt_str_list(value: Any) -> list[str] | None:
 _CAVEAT = (
     "raw-equivalent = source text of the records each answer covered; an agent might not have read all of it, "
     "so ratio is an upper bound on savings. low ratio counts one record per answer instead (the top search result; "
-    "for a brief, one average record): a conservative estimate, over the calls logged since it was recorded."
+    "for a brief, one average record it shows): a conservative estimate, over the calls logged since it was recorded."
 )
+
+# A brief is logged as BRIEF_LABEL and credited with the records it shows. Up to 0.4.0 it was logged as
+# OLD_BRIEF_LABEL and credited with every record in the project, shown or not.
+BRIEF_LABEL = "rsym_index:brief"
+OLD_BRIEF_LABEL = "rsym_index"
+
+
+def split_usage(rows: list[UsageRow]) -> tuple[list[UsageRow], list[UsageRow], list[UsageRow]]:
+    """(agent reads, UI panel reads, briefs logged with whole-project credit). Only the first counts as savings."""
+    agent: list[UsageRow] = []
+    panel: list[UsageRow] = []
+    old_briefs: list[UsageRow] = []
+    for r in rows:
+        if r.tool.endswith(":json") or r.client.lower().endswith(("-panel", "-ui")):
+            panel.append(r)
+        elif r.tool == OLD_BRIEF_LABEL:
+            old_briefs.append(r)
+        else:
+            agent.append(r)
+    return agent, panel, old_briefs
 
 
 def _utc_now_iso() -> str:
@@ -275,7 +295,7 @@ def _log_usage(engine: RsymEngine, tool_name: str, result: dict[str, Any], usage
                 ts_iso=_utc_now_iso(),
                 tool=str(usage.get("label") or tool_name),
                 project="_".join(str(usage.get("project") or "").strip().upper().split()),  # same form the engine stores
-                client=os.environ.get("RSYM_CLIENT", "").strip() or "unknown",
+                client=os.environ.get("RSYM_CLIENT", "").strip() or getattr(engine, "client_name", "") or "unknown",
                 served_tokens=estimate_bpe_tokens(text).tokens,
                 raw_equivalent_tokens=int(usage.get("raw", 0)),
                 records=int(usage.get("records", 0)),
@@ -330,7 +350,7 @@ def _usage_report(engine: RsymEngine, args: dict[str, Any]) -> dict[str, Any]:
             since = _since_iso(args["since"])
         except ValueError:
             return fail("rsym_usage since must be an ISO date or datetime, e.g. 2026-01-31 or 2026-01-31T09:00:00Z.")
-    rows = engine.list_usage(since)
+    rows, panel, old_briefs = split_usage(engine.list_usage(since))
     buckets: dict[str, list[UsageRow]] = {}
     for r in rows:
         key = r.ts_iso[:10] if group_by == "day" else str(getattr(r, group_by)) or "(none)"
@@ -346,14 +366,25 @@ def _usage_report(engine: RsymEngine, args: dict[str, Any]) -> dict[str, Any]:
             f"{ratio:>8} {low:>9}"
         )
 
+    notes = []
+    if panel:
+        notes.append(f"{len(panel)} read(s) by a UI panel, {sum(r.served_tokens for r in panel)} tokens served.")
+    if old_briefs:
+        notes.append(
+            f"{len(old_briefs)} brief(s) logged by rsym-mcp 0.4.0 or earlier, "
+            f"{sum(r.served_tokens for r in old_briefs)} tokens served; they were credited with whole projects."
+        )
     text = "\n".join(
         [f"# RSYM_USAGE (by {group_by}{', since ' + since if since else ''})", f"{group_by:<24} {'calls':>6} {'served':>10} {'raw-equiv':>10} {'saved':>10} {'ratio':>8} {'low ratio':>9}"]
         + [line(str(g["group"]), g) for g in groups]
-        + [line("TOTAL", totals), _CAVEAT]
+        + [line("TOTAL", totals)]
+        + [f"Not counted: {note}" for note in notes]
+        + [_CAVEAT]
     )
     return {
         "content": [{"type": "text", "text": text}],
-        "structuredContent": {"groupBy": group_by, "since": since, "totals": totals, "groups": groups, "caveat": _CAVEAT},
+        "structuredContent": {"groupBy": group_by, "since": since, "totals": totals, "groups": groups, "caveat": _CAVEAT,
+                              "notCounted": {"panel": _usage_stats(panel), "oldBriefs": _usage_stats(old_briefs)}},
     }
 
 
@@ -461,8 +492,8 @@ def _dispatch(engine: RsymEngine, tool_name: str, args: dict[str, Any], usage: d
         text, raw_tokens, n_records = render_brief(
             engine, project=project, source_prefix=source_prefix, max_tokens=int(args.get("max_tokens") or 2000)
         )
-        # Conservative: one average-sized record of those the brief covers.
-        usage.update(project=project, raw=raw_tokens, low=raw_tokens // n_records if n_records else 0, records=n_records)
+        # Conservative: one average-sized record of those the brief shows.
+        usage.update(label=BRIEF_LABEL, project=project, raw=raw_tokens, low=raw_tokens // n_records if n_records else 0, records=n_records)
         return {"content": [{"type": "text", "text": text}]}
 
     if tool_name == "rsym_ingest":

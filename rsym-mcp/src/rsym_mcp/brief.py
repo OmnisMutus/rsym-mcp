@@ -64,21 +64,24 @@ def render_brief(
     source_prefix: str | None = None,
     max_tokens: int = 2000,
 ) -> tuple[str, int, int]:
-    """Return (brief text, raw canonical tokens of the records in scope, record count)."""
+    """Return (brief text, raw canonical tokens of the records it shows, how many it shows)."""
     rows = engine.index(project=project, source_prefix=source_prefix)
     scope = " ".join(p for p in (f"project={project}" if project else "", f"source={source_prefix}" if source_prefix else "") if p) or "all records"
     if not rows:
         return f"# RSYM_BRIEF\nSCOPE: {scope}\nNo records found. Ingest first with rsym_ingest <path>.", 0, 0
 
-    raw_tokens = sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in rows)
     stale = sum(1 for _c, _s, v in rows if v.status != "VERIFIED")
     lookup = scoped_freshness(engine, [c for c, _s, _v in rows])
     fresh_line = _freshness_line(lookup, rows)
 
-    def header(mode: str, body_tokens: int) -> str:
+    def raw_of(n: int) -> int:
+        return sum(estimate_bpe_tokens(can.canonical_text).tokens for can, _s, _v in rows[:n])
+
+    def header(mode: str, body_tokens: int, shown: int, raw_tokens: int) -> str:
+        partial = shown < len(rows)
         lines = [
             f"# RSYM_BRIEF ({mode})",
-            f"SCOPE: {scope} · {len(rows)} records · ~{body_tokens:,} tok here vs ~{raw_tokens:,} tok raw",
+            f"SCOPE: {scope} · {len(rows)} records{f' ({shown} shown)' if partial else ''} · ~{body_tokens:,} tok here vs ~{raw_tokens:,} tok raw{' for those shown' if partial else ''}",
             PROTOCOL_LINE,
         ]
         if fresh_line:
@@ -101,10 +104,12 @@ def render_brief(
     full = "\n\n".join(cards)
     full_tok = estimate_bpe_tokens(full).tokens
     if full_tok <= max_tokens:
-        return header("full cards", full_tok) + "\n" + full, raw_tokens, len(rows)
+        raw_tokens = raw_of(len(rows))
+        return header("full cards", full_tok, len(rows), raw_tokens) + "\n" + full, raw_tokens, len(rows)
 
     lines: list[str] = []
     used = 0
+    shown = 0
     for i, (can, sym, val) in enumerate(rows):
         meta = can.metadata
         where = meta.get("FILE", can.source_id)
@@ -128,4 +133,6 @@ def render_brief(
             break
         lines.append(line)
         used += cost
-    return header("one line per record", used) + "\n" + "\n".join(lines), raw_tokens, len(rows)
+        shown += 1
+    raw_tokens = raw_of(shown)
+    return header("one line per record", used, shown, raw_tokens) + "\n" + "\n".join(lines), raw_tokens, shown

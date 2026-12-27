@@ -148,6 +148,8 @@ class RsymEngine:
         self._extractor: ExtractorAdapter = extractor or DeterministicExtractor()
         # rsym_ingest reads server-side paths; transports exposed beyond stdio may switch it off.
         self.allow_path_ingest = True
+        # Name the connected MCP client gave in `initialize` (stdio only: one client per server).
+        self.client_name = ""
 
     @property
     def extractor_name(self) -> str:

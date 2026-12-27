@@ -58,7 +58,7 @@ rsym-mcp --transport http --host 127.0.0.1 --port 3847 --db .rsym/memory.sqlite
 ```
 
 - **Endpoints**: `POST /mcp` (JSON-RPC 2.0) and `GET /health` (live SQLite integrity & FTS5 sync check).
-- **Usage log**: every successful read call (`rsym_context`, `rsym_index`, `rsym_expand`, `rsym_projects`) logs tokens served vs raw-equivalent tokens (no query text, content or paths); read it with `rsym_usage`. Set `RSYM_CLIENT=<name>` (default `unknown`) in an MCP config to label which agent made the calls, and `RSYM_USAGE_LOG=0` to turn logging off.
+- **Usage log**: every successful read call (`rsym_context`, `rsym_index`, `rsym_expand`, `rsym_projects`) logs tokens served vs raw-equivalent tokens (no query text, content or paths); read it with `rsym_usage`. Calls are labelled with the name the MCP client gives when it connects over stdio; set `RSYM_CLIENT=<name>` in an MCP config to choose another. Reads by a UI panel (JSON output, or a client whose name ends in `-panel` or `-ui`) are listed but not counted as savings. Set `RSYM_USAGE_LOG=0` to turn logging off.
 - **Security defaults**: Binds strictly to `127.0.0.1`, supports timing-safe `hmac.compare_digest` Bearer auth via `RSYM_HTTP_TOKEN`, enforces a `1 MiB` body cap (`HTTP 413`), and emits CORS headers only for explicitly allowlisted origins.
 
 ### 3. Use Directly in Python (LangGraph, CrewAI, OpenAI, Anthropic, Gemini)
