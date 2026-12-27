@@ -23,7 +23,7 @@ from .types import (
 )
 
 SERVER_NAME = "rsym-mcp"
-SERVER_VERSION = "0.5.0"
+SERVER_VERSION = "0.6.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
 CONTEXT_META_KEY = "rsym-mcp/context"  # key of the details in an rsym_context result's _meta
