@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rsym-mcp"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local memory for coding agents (MCP server): short notes on your code, with the exact source one call away. SQLite, no required dependencies."
 readme = "README.md"
 requires-python = ">=3.10"

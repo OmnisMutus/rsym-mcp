@@ -2,15 +2,15 @@
 
 Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgrade steps, are on the [releases page](https://github.com/OmnisMutus/rsym-mcp/releases).
 
-## Unreleased
+## 0.6.0 (2026-12-27)
 
 **Changed**
-- Search answers cost about half as many tokens. Details for programs moved from a `# RSYM_META` block in the text to the result's `_meta["rsym-mcp/context"]`. **If you parse that block, read `_meta` instead.**
-- The brief of a large project is now a map of its folders and key files, instead of an alphabetical list that stopped when space ran out.
-- Briefs load only the requested project. **If you wrote your own `StorageAdapter`:** add an optional `project` argument to `list_canonical` and `list_symbolic`.
+- Search answers cost about half as many tokens. Details for programs moved from a `# RSYM_META` block in the text to the result's `_meta["rsym-mcp/context"]`. **If you parse that block, read `_meta` instead.** (#44)
+- The brief of a large project is now a map of its folders and key files, instead of an alphabetical list that stopped when space ran out. (#46)
+- Briefs load only the requested project. **If you wrote your own `StorageAdapter`:** add an optional `project` argument to `list_canonical` and `list_symbolic`. (#46)
 
 **Fixed**
-- Notifications, such as a client cancelling a request, no longer get an error reply.
+- Notifications, such as a client cancelling a request, no longer get an error reply. (#45)
 
 ## 0.5.0 (2026-12-27)
 
