@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import tempfile
@@ -24,11 +23,6 @@ def _write(root: Path, rel: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
-
-
-def _split(text: str) -> tuple[str, dict]:
-    body, _, meta = text.partition("\n\n# RSYM_META\n")
-    return body, json.loads(meta)
 
 
 class _Base:
@@ -57,7 +51,7 @@ class _Base:
     def context(self, query: str, **kw) -> tuple[str, dict]:
         res = dispatch_tool_call(self.engine, "rsym_context", {"query": query, "max_tokens": 4000, **kw})
         self.assertFalse(res.get("isError"), res)
-        return _split(res["content"][0]["text"])
+        return res["content"][0]["text"], res["_meta"]["rsym-mcp/context"]
 
     def source_ids(self) -> list[str]:
         return sorted(c.source_id for c in self.storage.list_canonical())
