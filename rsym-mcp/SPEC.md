@@ -50,6 +50,20 @@ Protocol version: `2025-03-26`. Shared dispatcher in `rsym_mcp/protocol.py` powe
   4. `rsym_update_canonical(ref_id, canonical_text, title=None, constraints=None, open_tasks=None)`
   5. `rsym_reindex(ref_id, observations=None, constraints=None, open_tasks=None)`
 
+### Tool annotations
+
+`tools/list` gives every tool all four MCP hints, so a client can decide when to ask the user.
+
+| Tools | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+|---|---|---|---|---|
+| `rsym_expand`, `rsym_index`, `rsym_projects`, `rsym_usage` | true | false | true | false |
+| `rsym_store`, `rsym_update_canonical`, `rsym_reindex`, `rsym_ingest` | false | true | true | false |
+| `rsym_context` | false | true | true | false |
+| `rsym_context` when it may not refresh files | true | false | true | false |
+
+- "Destructive" in MCP means a tool can replace or delete, not only add. `rsym_context` counts because it re-ingests changed source files. With `RSYM_AUTO_REFRESH=0`, or over HTTP without `RSYM_HTTP_ALLOW_INGEST=1`, it only reads.
+- Read tools still add a row to the usage log (`RSYM_USAGE_LOG=0` turns that off).
+
 ### Alternative wordings (`also`)
 
 Search matches words, not meaning. The caller, usually a language model, can pass up to 5 other wordings of its question in `also`. Each is searched on its own and the rankings are merged by reciprocal rank: a card at rank r (from 0) adds `weight / (10 + r)`, with weight 2 for `query` and 1 for each wording. Blank wordings and repeats are ignored. Without `also`, ranking is unchanged.

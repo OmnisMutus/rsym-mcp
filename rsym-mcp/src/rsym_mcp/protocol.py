@@ -190,6 +190,24 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
+# MCP tool annotations: hints a client can use to decide when to ask the user. The usage log is not
+# counted as a change. Every tool works on local memory and files only, so none is "open world".
+_READS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+# "Destructive" in MCP means it can replace or delete, not only add: a store with a known source_id
+# replaces that record, and an ingest replaces the records of changed files.
+_WRITES = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
+_WRITE_TOOLS = ("rsym_context", "rsym_store", "rsym_update_canonical", "rsym_reindex", "rsym_ingest")
+
+for _tool in TOOL_DEFINITIONS:
+    _tool["annotations"] = dict(_WRITES if _tool["name"] in _WRITE_TOOLS else _READS)
+
+
+def list_tools(engine: RsymEngine) -> list[dict[str, Any]]:
+    """TOOL_DEFINITIONS, with rsym_context marked read-only when it may not refresh changed files."""
+    if auto_refresh_enabled(engine):
+        return TOOL_DEFINITIONS
+    return [{**t, "annotations": dict(_READS)} if t["name"] == "rsym_context" else t for t in TOOL_DEFINITIONS]
+
 
 def _project_summaries(engine: RsymEngine, freshness: bool = True) -> list[dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
@@ -707,7 +725,7 @@ def handle_jsonrpc_message(engine: RsymEngine, rpc: dict[str, Any]) -> tuple[int
         return (200, {"jsonrpc": "2.0", "id": req_id, "result": {}})
 
     if method == "tools/list":
-        return (200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_DEFINITIONS}})
+        return (200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": list_tools(engine)}})
 
     if method == "tools/call":
         params = rpc.get("params") if isinstance(rpc.get("params"), dict) else {}
