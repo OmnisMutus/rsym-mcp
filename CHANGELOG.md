@@ -2,6 +2,11 @@
 
 Changes to the Python package `rsym-mcp`. Full notes, with measurements and upgrade steps, are on the [releases page](https://github.com/OmnisMutus/rsym-mcp/releases).
 
+## Unreleased
+
+**Added**
+- Every tool says whether it only reads or can change data (MCP tool annotations), so apps can decide when to ask you.
+
 ## 0.6.0 (2026-12-27)
 
 **Changed**
